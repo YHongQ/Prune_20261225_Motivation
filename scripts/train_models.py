@@ -25,7 +25,11 @@ def main():
     if not data_root.is_absolute():
         data_root = PROJECT_ROOT / data_root
     data_cfg["root"] = str(data_root.resolve())
-    training_cfg = config.get("training", {})
+    training_cfg["_data_signature"] = {
+        key: data_cfg.get(key)
+        for key in ("root", "split_seed", "train_samples", "batch_size", "num_workers")
+    }
+    training_cfg = dict(config.get("training", {}))
     seeds = ([int(x.strip()) for x in args.seeds.split(",") if x.strip()]
              if args.seeds else [int(x) for x in training_cfg.get("seeds", [11])])
     output_dir = Path(config.get("output_dir", "./outputs")).expanduser()
