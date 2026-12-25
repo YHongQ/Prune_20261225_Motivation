@@ -10,7 +10,7 @@ from .model import count_parameters, model_macs
 from .plotting import plot_accuracy_curves
 from .scoring import estimate_importance
 from .train import evaluate, load_or_train, train_model
-from .utils import ensure_dir, save_json, write_csv
+from .utils import RunMonitor, device_summary, ensure_dir, resolve_device, save_json, write_csv
 from .visualization import capture_probe_feature, save_merge_feature_figure
 
 
@@ -21,6 +21,24 @@ STRATEGIES = (
 
 
 def run_experiment2(config: dict, project_root: str):
+    output_root = Path(config.get("output_dir", "./outputs")).expanduser()
+    if not output_root.is_absolute():
+        output_root = Path(project_root) / output_root
+    monitor = RunMonitor(str(output_root / "experiment2"), "experiment2")
+    monitor.start(config_file="configs/experiment2.yaml")
+    try:
+        result = _run_experiment2(config, project_root, monitor)
+        monitor.complete(result_dir=result)
+        return result
+    except KeyboardInterrupt:
+        monitor.interrupt()
+        raise
+    except Exception as exc:
+        monitor.fail(exc)
+        raise
+
+
+def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     data_cfg = dict(config.get("data", {}))
     train_cfg = config.get("training", {})
     exp_cfg = config.get("experiment2", {})
@@ -33,8 +51,9 @@ def run_experiment2(config: dict, project_root: str):
     data_cfg["root"] = str(data_root.resolve())
     output_dir = output_dir / "experiment2"
     ensure_dir(str(output_dir))
-    from .utils import resolve_device
-    device = resolve_device(config.get("device", "auto"))
+    device = resolve_device(config.get("device", "cuda:1"))
+    monitor.log("运行设备已确认", **device_summary(device))
+    monitor.update(stage="loading_dataset", data_root=data_cfg["root"])
     bundle = build_cifar10_bundle(data_cfg, split_seed=int(data_cfg.get("split_seed", 2026)))
 
     seeds = [int(value) for value in exp_cfg.get("model_seeds", [11])]
@@ -67,11 +86,14 @@ def run_experiment2(config: dict, project_root: str):
         pin_memory=device.type == "cuda",
     )
 
+    monitor.log("数据集加载完成，准备剪枝/合并对比。")
     rows = []
+    results_csv = output_dir / "pruning_results.csv"
     visualization_count = 0
     max_visualizations = int(exp_cfg.get("max_visualizations", 8))
-    for seed in seeds:
-        print(f"[实验二] seed={seed}: loading/training model")
+    for seed_index, seed in enumerate(seeds, start=1):
+        monitor.update(stage="model_training_or_loading", seed=seed, seed_index=seed_index, total_seeds=len(seeds))
+        monitor.log(f"模型准备：seed={seed} ({seed_index}/{len(seeds)})")
         model = load_or_train(
             seed, str(output_dir.parent), bundle["train_loader"], train_cfg,
             device, train_if_missing=bool(exp_cfg.get("train_if_missing", True)),
@@ -90,12 +112,16 @@ def run_experiment2(config: dict, project_root: str):
             "per_class_accuracy": baseline["per_class_accuracy"],
         })
         save_json(str(output_dir / f"baseline_seed_{seed}.json"), baseline)
+        write_csv(str(results_csv), rows)
+        monitor.log(f"seed={seed} 基线评估完成，accuracy={baseline['accuracy']:.4f}")
 
         calibration = extract_activation_vectors(
             model, merge_loader, device, max_samples=merge_count,
             spatial_pool=int(exp_cfg.get("spatial_pool", 4)),
         )
         for method in scoring_methods:
+            monitor.update(stage="importance_scoring", seed=seed, scoring_method=method, score_samples=score_count)
+            monitor.log(f"估计重要性：seed={seed}, method={method}, samples={score_count}")
             scores_by_layer = estimate_importance(
                 model, score_loader, method, device, max_samples=score_count
             )
@@ -107,6 +133,7 @@ def run_experiment2(config: dict, project_root: str):
                 features = calibration[layer]
                 for ratio in prune_ratios:
                     for strategy in strategies:
+                        monitor.update(stage="prune_merge_trial", seed=seed, scoring_method=method, layer=layer, prune_ratio=ratio, strategy=strategy, rows_completed=len(rows))
                         pruned, metadata = structurally_prune(
                             model=model, layer_name=layer, scores=scores,
                             prune_ratio=ratio, strategy=strategy,
@@ -155,6 +182,8 @@ def run_experiment2(config: dict, project_root: str):
                             "per_class_accuracy": result_after["per_class_accuracy"],
                         }
                         rows.append(row)
+                        write_csv(str(results_csv), rows)
+                        monitor.log(f"试验已完成：{method}/{layer}/{ratio:.0%}/{strategy}，accuracy={result_after['accuracy']:.4f}，累计结果={len(rows)}")
                         print(
                             f"  {method}/{layer}/{ratio:.0%}/{strategy}: "
                             f"acc={result_after['accuracy']:.4f}, params={params}"
@@ -188,7 +217,7 @@ def run_experiment2(config: dict, project_root: str):
                         del pruned
         del model
 
-    write_csv(str(output_dir / "pruning_results.csv"), rows)
+    write_csv(str(results_csv), rows)
     groups = {}
     for row in rows:
         if row["strategy"] == "baseline":
@@ -202,5 +231,5 @@ def run_experiment2(config: dict, project_root: str):
             f"{method} / {layer}: pruning and merging",
         )
     save_json(str(output_dir / "run_config.json"), config)
-    print(f"[Experiment 2] complete. Results: {output_dir}")
+    monitor.log(f"实验二计算完成，结果目录：{output_dir}")
     return str(output_dir)
