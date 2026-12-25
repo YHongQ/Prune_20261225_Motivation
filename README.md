@@ -417,7 +417,7 @@ nvidia-smi
 
 实验二的 pruning_results.csv 会在每个试验完成后立即刷新；重启时会读取已有结果并跳过已经完成的 seed/评分方法/层/剪枝率/策略组合。实验一会缓存已经完成的重要性评分和匹配激活，避免重复计算。
 
-run_status.json 中的 status 可能为 running、completed、failed 或 interrupted。训练状态为 interrupted 时，优先查看对应的 training_seed_<seed>_status.json 和最新检查点；若状态为 failed，查看 error_message 与训练日志定位异常。若修改了训练超参数或数据拆分设置而检查点配置不一致，程序会拒绝错误恢复；确认需要替换旧模型时，将对应实验的 force_retrain 设为 true。若本次强制重训中途被打断，程序会保留并恢复本次配置对应的未完成检查点。训练成功完成后，请将 force_retrain 改回 false，后续运行即可复用完整模型；若完成后仍保持 true，再次启动会重新训练。
+run_status.json 中的 status 可能为 running、completed、failed 或 interrupted。训练状态为 interrupted 时，优先查看对应的 training_seed_<seed>_status.json 和最新检查点；若状态为 failed，查看 error_message 与训练日志定位异常。若修改了训练超参数或数据拆分设置而检查点配置不一致，程序会拒绝错误恢复；确认需要替换旧模型时，可在首次启动时将对应实验的 force_retrain 设为 true。若实验尚未全部结束就中断，准备续跑前应先将 force_retrain 改回 false：这样已完成 seed 会复用最终模型，正在训练的 seed 会从 latest 检查点恢复，实验二也会继续读取已完成的结果行。不要在续跑时继续保持 force_retrain=true，否则已完成 seed 会再次被强制重训。全部 seed 成功训练后也应将其设为 false；以后确实需要整体重训时，再次将它设为 true。
 
 ### 6.3 单独预训练模型
 
