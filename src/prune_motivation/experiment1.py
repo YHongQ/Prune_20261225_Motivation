@@ -49,6 +49,12 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
     }
     output_dir = output_dir / "experiment1"
     ensure_dir(str(output_dir))
+    save_json(str(output_dir / "run_config.json"), config)
+    if bool(exp_cfg.get("force_retrain", False)):
+        for filename in ("baseline_metrics.csv", "pair_metrics.csv", "aggregate_metrics.csv"):
+            stale_file = output_dir / filename
+            if stale_file.exists():
+                stale_file.unlink()
     device = resolve_device(config.get("device", "cuda:1"))
     monitor.log("运行设备已确认", **device_summary(device))
     monitor.update(stage="loading_dataset", data_root=data_cfg["root"])
