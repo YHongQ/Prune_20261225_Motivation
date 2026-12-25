@@ -1,3 +1,5 @@
+import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -87,8 +89,13 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     )
 
     monitor.log("数据集加载完成，准备剪枝/合并对比。")
-    rows = []
     results_csv = output_dir / "pruning_results.csv"
+    rows = _read_previous_results(results_csv) if bool(exp_cfg.get("resume_results", True)) else []
+    completed_keys = {
+        _trial_key(row) for row in rows
+    }
+    if rows:
+        monitor.log(f"从已有结果表恢复 {len(rows)} 条已完成记录，将跳过重复试验。")
     visualization_count = 0
     max_visualizations = int(exp_cfg.get("max_visualizations", 8))
     for seed_index, seed in enumerate(seeds, start=1):
@@ -102,7 +109,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
         baseline = evaluate(model, bundle["test_loader"], device)
         original_parameters = count_parameters(model)
         original_macs = model_macs(model)
-        rows.append({
+        baseline_row = {
             "seed": seed, "scoring_method": "none", "layer": "none",
             "prune_ratio": 0.0, "strategy": "baseline",
             "accuracy": baseline["accuracy"], "pre_finetune_accuracy": baseline["accuracy"],
@@ -110,9 +117,12 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
             "parameter_reduction": 0.0, "mac_reduction": 0.0,
             "mean_reconstruction_r2": float("nan"),
             "per_class_accuracy": baseline["per_class_accuracy"],
-        })
+        }
+        if _trial_key(baseline_row) not in completed_keys:
+            rows.append(baseline_row)
+            completed_keys.add(_trial_key(baseline_row))
+            write_csv(str(results_csv), rows)
         save_json(str(output_dir / f"baseline_seed_{seed}.json"), baseline)
-        write_csv(str(results_csv), rows)
         monitor.log(f"seed={seed} 基线评估完成，accuracy={baseline['accuracy']:.4f}")
 
         calibration = extract_activation_vectors(
@@ -133,6 +143,10 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
                 features = calibration[layer]
                 for ratio in prune_ratios:
                     for strategy in strategies:
+                        trial_key = (seed, method, layer, round(float(ratio), 6), strategy)
+                        if trial_key in completed_keys:
+                            monitor.log(f"跳过已完成试验：{trial_key}")
+                            continue
                         monitor.update(stage="prune_merge_trial", seed=seed, scoring_method=method, layer=layer, prune_ratio=ratio, strategy=strategy, rows_completed=len(rows))
                         pruned, metadata = structurally_prune(
                             model=model, layer_name=layer, scores=scores,
@@ -182,6 +196,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
                             "per_class_accuracy": result_after["per_class_accuracy"],
                         }
                         rows.append(row)
+                        completed_keys.add(_trial_key(row))
                         write_csv(str(results_csv), rows)
                         monitor.log(f"试验已完成：{method}/{layer}/{ratio:.0%}/{strategy}，accuracy={result_after['accuracy']:.4f}，累计结果={len(rows)}")
                         print(
@@ -233,3 +248,42 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     save_json(str(output_dir / "run_config.json"), config)
     monitor.log(f"实验二计算完成，结果目录：{output_dir}")
     return str(output_dir)
+
+
+def _trial_key(row: dict) -> tuple:
+    """生成实验二单条结果的唯一键，用于断点续跑时去重。"""
+    return (
+        int(row["seed"]),
+        str(row["scoring_method"]),
+        str(row["layer"]),
+        round(float(row["prune_ratio"]), 6),
+        str(row["strategy"]),
+    )
+
+
+def _read_previous_results(path: Path) -> list:
+    """读取上次运行已原子写入的 CSV，并恢复数值字段类型。"""
+    if not path.is_file():
+        return []
+    integer_fields = {"seed", "parameters", "macs", "num_removed"}
+    float_fields = {
+        "prune_ratio", "accuracy", "pre_finetune_accuracy", "loss",
+        "parameter_reduction", "mac_reduction", "mean_reconstruction_r2",
+    }
+    rows = []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        for raw in csv.DictReader(handle):
+            row = dict(raw)
+            for key in integer_fields:
+                if row.get(key, "") != "":
+                    row[key] = int(float(row[key]))
+            for key in float_fields:
+                if row.get(key, "") != "":
+                    row[key] = float(row[key])
+            if row.get("per_class_accuracy"):
+                try:
+                    row["per_class_accuracy"] = json.loads(row["per_class_accuracy"])
+                except (TypeError, ValueError):
+                    row["per_class_accuracy"] = []
+            rows.append(row)
+    return rows
