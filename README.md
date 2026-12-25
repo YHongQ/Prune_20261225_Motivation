@@ -1,225 +1,467 @@
 # Prune_20261225_Motivation
 
-CIFAR-10 + AlexCifarNet experiments for:
+**基于 CIFAR-10 与 AlexCifarNet 的剪枝重要性一致性、通道冗余及合并实验。**
 
-1. **Cross-model importance consistency** — whether independently trained models assign similar importance to functionally matched channels/neurons.
-2. **Redundancy-aware structured pruning** — whether merging low-importance branches into similar surviving branches preserves accuracy better than directly removing them.
+本仓库实现两项可以分别启动、分别配置的观察实验：
 
-This is a small, standalone research codebase. It reuses the AlexCifarNet architecture and CIFAR-10 preprocessing from the original Permutation-DFL project, without copying the DFL simulator, communication stack, or unrelated experiments.
+1. **实验一：跨模型重要性评分一致性分析（Cross-Model Importance Consistency）**  
+   独立初始化并训练多个 AlexCifarNet，使用 Taylor、HRank、Group Fisher 估计通道/神经元重要性，再通过激活相似度和匈牙利算法匹配不同模型中的功能分支，分析高、低重要性分支是否具有不同程度的跨模型一致性。
+2. **实验二：直接剪枝与冗余分支合并对比（Redundancy-Aware Structured Pruning）**  
+   在同一个训练完成的模型内，选择重要性较低的通道/神经元，比较直接删除、重要性加权参数合并、激活重构合并以及随机合并对模型准确率和特征表示的影响。
 
-## 1. Environment
+这是一个独立、精简的研究实验仓库。模型结构和 CIFAR-10 预处理参考原项目 [Permutation-DFL](https://github.com/YHongQ/Permutation-DFL)，没有复制原项目中的联邦学习模拟器、通信机制和无关实验代码。
 
-Recommended: Python 3.10/3.11, PyTorch 2.x, and a CUDA-capable GPU for full runs.
+---
 
-    git clone https://github.com/YHongQ/Prune_20261225_Motivation.git
-    cd Prune_20261225_Motivation
-    python -m venv .venv
-    source .venv/bin/activate
-    pip install --upgrade pip
-    pip install -r requirements.txt
+## 1. 环境准备
 
-On Windows, activate the environment with:
+建议使用 Python 3.10 或 3.11，以及 PyTorch 2.x。正式训练建议使用具有 CUDA 支持的 GPU。
 
-    .venv\Scripts\activate
+```bash
+git clone https://github.com/YHongQ/Prune_20261225_Motivation.git
+cd Prune_20261225_Motivation
 
-CIFAR-10 is downloaded by torchvision into the configured data root on first run. The dataset and generated results are ignored by Git.
+python -m venv .venv
+source .venv/bin/activate
 
-## 2. Independent entry points
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
 
-Experiment 1 and Experiment 2 have separate entry points and YAML files. Either experiment can be started without running the other first. If the required checkpoint is missing, the runner trains it automatically when train_if_missing is true.
+Windows 环境激活虚拟环境的命令：
 
-### Experiment 1 — cross-model importance consistency
+```powershell
+.venv\\Scripts\\activate
+```
 
-    python scripts/run_experiment1.py --config configs/experiment1.yaml
+首次启动时，程序会根据 YAML 中的 `data.root` 配置，通过 torchvision 下载 CIFAR-10。数据集、模型权重、实验结果均不会提交到 Git。
 
-Default training uses five independent seeds: 11, 22, 33, 44, and 55. Each model is trained independently from a different initialization. Model checkpoints are saved to outputs/checkpoints and reused by Experiment 2 when seed 11 is selected there.
+## 2. 模型和数据集
 
-The experiment:
+### 2.1 AlexCifarNet 结构
 
-- Estimates Taylor, HRank, and channel-gate Group Fisher importance on balanced held-out calibration examples.
-- Uses a separate balanced matching subset to extract post-LRN/post-pooling conv activations and hidden FC activations.
-- Matches channels/neurons between each pair of models with cosine similarity and the Hungarian algorithm.
-- Compares matched importance rankings with Spearman correlation, Top-k overlap, Bottom-k overlap, and matched activation cosine similarity.
-- Compares high-, middle-, and low-importance matched channels and includes a random-permutation matching control.
-- Repeats the score analysis across configurable calibration sample counts.
+模型沿用原项目中的 CIFAR-10 AlexNet 变体：
 
-HRank is only reported for Conv1 and Conv2. It is not defined as a spatial feature-map rank score for FC layers.
+| 模块 | 结构 | 输出分支数 |
+|---|---|---:|
+| Conv1 | Conv2d(3, 64, 5) + ReLU | 64 个卷积通道 |
+| Conv2 | Conv2d(64, 64, 5) + ReLU | 64 个卷积通道 |
+| FC1 | Linear(4096, 384) + ReLU | 384 个神经元 |
+| FC2 | Linear(384, 192) + ReLU | 192 个神经元 |
+| FC3 | Linear(192, 10) | 10 个分类输出 |
 
-### Experiment 2 — direct pruning versus merging
+卷积层之间保留原模型中的 MaxPool 与 Local Response Normalization（LRN）。输入为 3×32×32 的 CIFAR-10 图片。
 
-    python scripts/run_experiment2.py --config configs/experiment2.yaml
+### 2.2 CIFAR-10 数据拆分
 
-The default experiment loads or trains seed 11, scores Conv2, FC1, and FC2, and evaluates pruning ratios 10%, 20%, 30%, and 40%. The default target-layer list intentionally excludes Conv1; Conv1 can be included in the YAML when needed.
+默认将 CIFAR-10 官方训练集按类别均衡拆分为三个互不重叠的子集：
 
-Four strategies are compared:
+| 子集 | 默认图片数 | 用途 |
+|---|---:|---|
+| 模型训练集 | 45,000 | 训练多个独立模型 |
+| 评分校准集 | 2,500 | 估计剪枝重要性 |
+| 匹配/重构集 | 2,500 | 跨模型激活匹配、单模型激活重构 |
+| 官方测试集 | 10,000 | 最终准确率及损失评估 |
 
-- direct_prune — physically removes the lowest-scoring output channels/neurons.
-- parameter_weighted — finds the most activation-similar survivor, importance-weights the producer filter/neuron parameters, and accumulates its consumer weights.
-- activation_reconstruction — fits a ridge-regression reconstruction of each removed activation from the top-k most similar surviving activations, transfers the corresponding consumer weights, and physically removes the donor branch.
-- random_merge — uses a randomly selected survivor basis with the same reconstruction procedure as a control.
+三部分训练集子集由 `data.split_seed` 控制，且按类别分层抽样。评分集与匹配集互相独立，以减少评分和相似性匹配之间的数据选择泄漏。官方测试集只用于最终评估。
 
-The experiment records test accuracy before optional fine-tuning and after fine-tuning, loss, parameter count, approximate MACs, per-class accuracy, and reconstruction R-squared. Feature-map comparisons are generated for convolutional layers.
+训练预处理与原项目保持一致：随机水平翻转、随机裁剪（padding=4）、ToTensor 和 CIFAR-10 通道均值/标准差归一化。验证与测试使用确定性预处理，不进行随机增强。
 
-### Quick pipeline checks
+注意：`train_samples + score_samples + match_samples` 不能超过 CIFAR-10 官方训练集的 50,000 张图片；建议每个类别的分配数量保持均衡。
 
-The quick YAML files are intended to exercise the entire entry point with short training and small calibration pools (they still download the official CIFAR-10 data on first run).
+---
 
-    python scripts/run_experiment1.py --config configs/quick_experiment1.yaml
-    python scripts/run_experiment2.py --config configs/quick_experiment2.yaml
+## 3. 实验一：跨模型重要性评分一致性
 
-### Optional: train checkpoints explicitly
+### 3.1 启动命令
 
-    python scripts/train_models.py --config configs/experiment1.yaml
-    python scripts/train_models.py --config configs/experiment1.yaml --seeds 11,22,33
+```bash
+python scripts/run_experiment1.py --config configs/experiment1.yaml
+```
 
-Both experiment runners can also train missing checkpoints automatically. Explicit pretraining is useful when you want to inspect or share checkpoints before running the analysis.
+默认使用五个随机种子：11、22、33、44、55。每个模型独立初始化、独立训练，网络结构、训练数据拆分和训练超参数保持一致。所有模型的检查点保存在 `outputs/checkpoints/`。
 
-## 3. Configuration
+如果检查点不存在，且 `experiment1.train_if_missing=true`，脚本会自动训练模型。若希望覆盖已经存在的检查点并重新训练，可将 `experiment1.force_retrain` 设置为 `true`。
 
-The two YAML files are independent and can be copied to create additional experiment variants.
+### 3.2 评分算法
 
-### Common data settings
+| 算法 | 主要依据 | 本项目中的评分解释 | 适用层 |
+|---|---|---|---|
+| Taylor Importance | 损失对通道/神经元门控变量的一阶敏感度 | 分支输出被缩放时，损失对该门控变量变化的敏感程度 | Conv、FC |
+| HRank | 卷积特征图的矩阵秩 | 特征图空间结构的秩越高，评分越高 | Conv |
+| Group Fisher | 通道/神经元门控变量的经验 Fisher 信息 | 删除该分支可能引起的损失变化信息 | Conv、FC |
 
-- root — CIFAR-10 download/cache path.
-- train_samples — training examples used to fit each model.
-- score_samples — disjoint calibration pool used to estimate importance.
-- match_samples — disjoint pool used for cross-model matching or activation reconstruction.
-- batch_size, score_batch_size, match_batch_size, test_batch_size — independent batch sizes.
-- split_seed — controls the class-stratified train/score/match split.
+HRank 的空间矩阵秩定义面向卷积特征图，因此本项目不将 HRank 直接扩展到全连接层。
 
-The default split is 45,000 training examples, 2,500 score-calibration examples, and 2,500 matching/reconstruction examples. Each pool is class-balanced. The official CIFAR-10 test set is only used for final evaluation.
+本项目的 Taylor 评分通过后 ReLU 激活上的乘性门控梯度估计：
 
-### Training settings
+```
+dL/dm_c = sum_spatial(a_c * dL/da_c)
+Taylor(c) = mean_n |dL_n/dm_c|
+```
 
-- seeds — independent random seeds used by Experiment 1.
-- epochs — training epochs.
-- lr, momentum, weight_decay, nesterov — SGD hyperparameters.
-- device — auto, cpu, cuda, or a specific CUDA device such as cuda:0.
-- experiment1.force_retrain / experiment2.force_retrain — retrain the corresponding seed checkpoints even when they already exist. Otherwise, existing checkpoints are reused.
+其中卷积通道在空间维度求和，全连接层则分别计算每个神经元的门控梯度。
 
-### Experiment 1 settings
+Group Fisher 使用：
 
-- scoring.methods — taylor, hrank, group_fisher.
-- scoring.sample_sizes — nested calibration subset sizes for sample-size sensitivity.
-- scoring.main_sample_count — sample count used for the main scatter plots.
-- experiment1.match_max_samples — matching subset size.
-- experiment1.spatial_pool — adaptive spatial pooling size before channel matching.
-- experiment1.top_fraction — fraction of channels used for Top-k/Bottom-k overlap.
+```
+Fisher(c) = mean_n (dL_n/dm_c)^2
+```
 
-### Experiment 2 settings
+对于当前串行 AlexCifarNet，本实现采用每个输出滤波器/神经元作为一个门控组的特化估计。它适合当前网络结构的观察实验，但**不是对 Group Fisher 原论文中所有图分组构造、资源归一化和复杂网络处理细节的完整复现**。相关边界见第 7 节。
 
-- experiment2.model_seeds — checkpoint seeds to evaluate.
-- experiment2.scoring_methods — importance estimators.
-- experiment2.target_layers — conv1, conv2, fc1, fc2.
-- experiment2.prune_ratios — fraction of output channels/neurons physically removed.
-- experiment2.strategies — subset of the four strategies above.
-- experiment2.score_samples — number of images used for scoring.
-- experiment2.merge_samples — number of images used for activation reconstruction.
-- experiment2.merge_top_k — number of surviving channels/neurons in the reconstruction basis.
-- experiment2.ridge — Ridge regularization coefficient.
-- experiment2.finetune_epochs — zero disables fine-tuning; positive values enable it.
-- experiment2.save_pruned_models — optionally save every pruned model checkpoint.
-- experiment2.max_visualizations — limit on the number of feature-map figures.
+### 3.3 跨模型通道/神经元匹配
 
-For a quick smoke run, reduce the training epochs, train_samples, calibration sample counts, model seeds, target layers, and pruning ratios in a copied YAML file. Keep the train/score/match split sizes within the 50,000 CIFAR-10 training examples.
+对同一个匹配集样本，分别提取两个独立模型对应层的激活：
 
-## 4. Output layout
+1. 卷积层：将同一通道在多个样本上的特征图进行自适应空间池化，再拼接为通道向量。
+2. 全连接层：将同一神经元在多个样本上的激活拼接为神经元向量。
+3. 计算模型 A 与模型 B 所有分支之间的余弦相似度，得到通道/神经元相似度矩阵。
+4. 使用匈牙利算法求解一对一最大总相似度匹配。
+5. 在映射关系上比较两个模型的重要性评分与激活相似度。
 
-Results are written under outputs/experiment1 and outputs/experiment2.
+这里不能只比较两个模型中相同的通道索引。例如模型 A 的通道 3 可能对应模型 B 的通道 27。
 
-Experiment 1:
+### 3.4 主要评价指标
 
-    outputs/
-      checkpoints/
-      experiment1/
-        baseline_metrics.csv
-        pair_metrics.csv
-        aggregate_metrics.csv
-        scores/
-        matching/
-        plots/
+| 指标 | 含义 | 研究目的 |
+|---|---|---|
+| Spearman | 匹配后两个模型的评分排序相关系数 | 判断重要性排序是否跨模型一致 |
+| Top-k overlap | 两模型中高评分分支的匹配重合比例 | 判断高重要性分支是否稳定 |
+| Bottom-k overlap | 两模型中低评分分支的匹配重合比例 | 判断低重要性分支是否稳定 |
+| Matched cosine | 匹配分支之间的平均激活余弦相似度 | 判断功能激活是否相似 |
+| High/Middle/Low importance cosine | 按匹配评分区间统计的激活相似度 | 检验高低重要性分支的功能一致性差异 |
 
-Each matching pair/layer contains an activation-similarity heatmap. Importance scatter plots use the Hungarian-matched channel mapping. Sample-size stability plots show how matched importance Spearman correlation changes with the number of calibration examples.
+同时提供随机排列映射对照，辅助判断匈牙利匹配是否明显优于随机映射。
 
-Experiment 2:
+### 3.5 默认样本规模
 
-    outputs/
-      experiment2/
-        baseline_seed_*.json
-        pruning_results.csv
-        metadata/
-        plots/
-        visualizations/
-        pruned_models/   # only when save_pruned_models=true
+`scoring.sample_sizes` 默认配置为：
 
-The CSV is the main result table. Metadata JSON files contain removed indices, surviving indices, donor-to-recipient mappings, reconstruction coefficients, and fit diagnostics.
+```yaml
+scoring:
+  methods: [taylor, hrank, group_fisher]
+  sample_sizes: [10, 50, 100, 250, 500]
+  main_sample_count: 500
+```
 
-## 5. Implementation definitions and interpretation notes
+可用于分析小批次评分是否稳定，以及样本数量增加后跨模型评分排序是否更一致。
 
-### Taylor gate importance
+### 3.6 主要输出
 
-A multiplicative gate m_c is conceptually applied to the post-ReLU channel/neuron activation a_c. For one example:
+结果保存在 `outputs/experiment1/`：
 
-    dL/dm_c = sum_spatial(a_c * dL/da_c)
+- `baseline_metrics.csv`：各独立模型在测试集上的基线表现。
+- `pair_metrics.csv`：每个模型对、层、评分方法和评分样本数对应的指标。
+- `aggregate_metrics.csv`：按层、评分方法和评分样本数量汇总的均值与标准差。
+- `scores/`：每个模型、算法、样本数对应的重要性评分（NPZ）。
+- `matching/`：模型对/网络层的相似度热图和评分散点图。
+- `plots/`：评分样本规模变化下的 Spearman 稳定性图。
+- `run_config.json`：本次运行的配置快照。
 
-This implementation uses the mean absolute gate derivative as the Taylor score. The sum is over spatial positions for convolutional maps; for FC layers each neuron is scored independently.
+---
 
-### Group Fisher gate importance
+## 4. 实验二：直接剪枝与相似分支合并对比
 
-This implementation uses the empirical channel-gate Fisher estimate:
+### 4.1 启动命令
 
-    I_c = mean_n[(dL_n/dm_c)^2]
+```bash
+python scripts/run_experiment2.py --config configs/experiment2.yaml
+```
 
-For the sequential AlexCifarNet used here, the group is one output filter/neuron. This is a channel-gate specialization suitable for this experiment; it is not a full reimplementation of every graph-group construction and resource-normalization detail in the original Group Fisher paper.
+实验二不依赖先执行实验一。若指定的模型检查点不存在，且 `experiment2.train_if_missing=true`，会自动训练相应 seed 的 AlexCifarNet。
 
-### HRank
+默认使用 seed 11，分析 Conv2、FC1、FC2。为了隔离卷积阶段 LRN 的跨通道影响，默认暂不包含 Conv1；可以通过配置将其加入单独的消融实验。
 
-For each convolutional output channel, the matrix rank of its H x W feature map is computed per image and averaged over the calibration subset. FC layers are intentionally omitted because the spatial feature-map rank definition does not directly apply to a vector neuron.
+### 4.2 对照方法
 
-### Cross-model matching
+实验二在同一个已训练模型内，按重要性从低到高选择待删除分支，保证各对照方法删除相同数量的通道/神经元。
 
-Activation matching uses the same held-out images for each model, and channel vectors are formed by concatenating sample and pooled spatial observations. The cosine-similarity matrix is matched one-to-one by the Hungarian algorithm. The matching subset is separate from the importance-scoring subset to reduce selection leakage.
+| 策略名 | 方法 | 研究目的 |
+|---|---|---|
+| `direct_prune` | 直接删除低评分分支 | 作为基准，测量剪枝本身造成的性能损失 |
+| `parameter_weighted` | 根据激活相似度寻找保留分支，再按重要性评分加权平均生产层参数，并转移后续层权重 | 验证提出的评分加权参数合并思路 |
+| `activation_reconstruction` | 使用相似的保留分支，通过 Ridge 回归重构待删除分支激活，再将其后续权重贡献转移到保留分支 | 验证低评分分支的信息是否能由其他分支近似表示 |
+| `random_merge` | 随机选择保留分支作为重构基底 | 排除“只要合并就有效”的解释，验证相似性选择的价值 |
 
-The Hungarian solution is an assignment that maximizes total pair similarity. It does not mean every channel has a unique semantic concept, so report the full similarity matrix and similarity distributions rather than only the assignment accuracy.
+### 4.3 激活重构合并
 
-### Structured pruning and merging
+假设待删除分支为 (j)，用于重构的保留分支集合为 (R)，先求解：
 
-The output dimensions of the producer layer and the matching input dimensions of its consumer are sliced together:
+```
+h_j ≈ sum_r alpha[j,r] * h_r
+```
 
-- Conv1 output → Conv2 input channels.
-- Conv2 output → FC1 flattened spatial input blocks.
-- FC1 output → FC2 input neurons.
-- FC2 output → FC3 input neurons.
+通过带 Ridge 正则项的最小二乘估计系数：
 
-AlexCifarNet uses Local Response Normalization (LRN) after both convolutional stages. LRN normalizes across neighboring channels, so physically removing convolutional channels changes the normalization context of surviving channels. This is a real architectural side effect and can affect the measured accuracy independently of the merge rule. It is documented rather than hidden. For cleaner initial comparisons, the default Experiment 2 targets Conv2, FC1, and FC2; add Conv1 as a separate ablation.
+```
+alpha* = argmin ||h_j - sum_r alpha[j,r] h_r||^2
+         + lambda * ||alpha||^2
+```
 
-The reconstruction coefficients are fitted on held-out matching examples. For a removed branch j and surviving basis channels R:
+再将待删除分支对下一层的权重贡献转移到保留分支：
 
-    h_j ~= sum_r alpha[j,r] * h_r
+```
+W_consumer[:, r] += alpha[j,r] * W_consumer[:, j]
+```
 
-The downstream consumer weights are updated as:
+最后物理删除待删除分支对应的生产层输出维度，以及下一层相应输入维度。
 
-    W_consumer[:, r] += alpha[j,r] * W_consumer[:, j]
+这一过程属于局部线性近似，不能保证经过 ReLU、LRN 等非线性操作后的网络函数严格等价。重构 R² 用来衡量待删除激活在校准样本上的可重构程度。
 
-The donor input dimension is then removed. This is a local linear approximation; it is not guaranteed to preserve the network function exactly, especially when pruning changes LRN behavior.
+### 4.4 评分加权参数合并
 
-The parameter_weighted baseline uses importance-weighted averaging of producer parameters and sums the donor consumer contribution into the most similar surviving branch. It is a direct experimental baseline for the proposed parameter-averaging idea, not an exact function-preserving identity.
+`parameter_weighted` 选择与待删除分支激活最相似的保留分支，将生产层对应滤波器/神经元参数按重要性评分进行加权平均，并将待删除分支的下游权重贡献累计到接收分支。
 
-MACs are analytical estimates for this fixed AlexCifarNet topology. They exclude non-convolutional operations such as LRN, pooling, and activation functions; treat them as a consistent comparison proxy rather than a hardware latency measurement.
+这是一项用于直接检验原始想法的启发式基线，不是严格保持网络函数不变的代数变换。参数平均和激活重构是两个不同机制，结果应分别分析。
 
-## 6. Tests
+### 4.5 默认剪枝参数
 
-Run the CPU smoke tests:
+```yaml
+experiment2:
+  model_seeds: [11]
+  scoring_methods: [taylor, hrank, group_fisher]
+  target_layers: [conv2, fc1, fc2]
+  prune_ratios: [0.10, 0.20, 0.30, 0.40]
+  strategies:
+    - direct_prune
+    - parameter_weighted
+    - activation_reconstruction
+    - random_merge
+  score_samples: 500
+  merge_samples: 500
+  merge_top_k: 3
+  ridge: 0.001
+  finetune_epochs: 0
+  finetune_lr: 0.001
+  visualize: true
+  max_visualizations: 8
+  save_pruned_models: false
+```
 
-    pytest -q
+`prune_ratios` 表示需要物理删除的输出通道/神经元比例。比如某层有 64 个通道，剪枝率为 25%，则删除 16 个，保留 48 个。
 
-The smoke tests cover original forward shape, structural pruning dimension consistency for all supported layers, both merge operations, Taylor/Group Fisher vector dimensions, and convolution-only HRank outputs. GitHub Actions runs this suite on pushes and pull requests.
+### 4.6 评估指标
 
-## 7. References
+| 指标 | 含义 |
+|---|---|
+| Accuracy | 剪枝或合并后的测试集准确率 |
+| Pre-finetune accuracy | 微调前的准确率，反映剪枝/合并操作本身的影响 |
+| Loss | 测试集交叉熵损失 |
+| Per-class accuracy | CIFAR-10 每个类别的分类准确率 |
+| Parameters | 剪枝后模型参数量 |
+| MACs | 当前 AlexCifarNet 结构的近似乘加运算量 |
+| Parameter/MAC reduction | 相对原始模型的参数量/MACs 减少比例 |
+| Reconstruction R² | 待删除分支激活由保留分支重构的拟合程度 |
 
-- Molchanov et al., Importance Estimation for Neural Network Pruning, CVPR 2019.
+`finetune_epochs=0` 表示不进行微调；设置为正数时，会以配置的微调轮数和学习率继续训练。对比不同合并方法时，应保持微调设置相同，并同时报告微调前和微调后结果。
+
+### 4.7 特征图可视化
+
+对卷积层的激活重构合并，会尝试保存以下对照：
+
+1. 待删除通道的原始特征图。
+2. 与之匹配的保留通道在合并前的特征图。
+3. 合并后对应保留通道的特征图。
+
+特征图图像保存在 `outputs/experiment2/visualizations/`。重构系数、待删除通道、目标保留通道和拟合结果保存在 `metadata/`。
+
+注意：这里展示的是目标保留通道的前后变化，并不意味着模型中新建了一个实际的“重构通道”。FC 层没有二维空间特征图，因此其分析主要依靠神经元激活向量和重构指标。
+
+---
+
+## 5. 配置文件说明
+
+实验一和实验二有各自的独立配置文件：
+
+- `configs/experiment1.yaml`
+- `configs/experiment2.yaml`
+
+可以复制配置文件并修改参数，创建不同实验组，不需要修改 Python 代码。
+
+### 5.1 通用配置
+
+| 配置字段 | 作用 |
+|---|---|
+| `device` | 运行设备，支持 `auto`、`cpu`、`cuda`、`cuda:0` 等 |
+| `output_dir` | 实验结果根目录 |
+| `data.root` | CIFAR-10 数据集缓存目录 |
+| `data.download` | 数据不存在时是否允许下载 |
+| `data.split_seed` | 训练集、评分集和匹配集拆分随机种子 |
+| `data.train_samples` | 模型训练样本数 |
+| `data.score_samples` | 评分校准池样本总数 |
+| `data.match_samples` | 匹配/重构池样本总数 |
+| `data.batch_size` | 模型训练 batch size |
+| `data.score_batch_size` | 评分数据 batch size |
+| `data.match_batch_size` | 激活匹配/重构数据 batch size |
+| `training.epochs` | 模型训练轮数 |
+| `training.lr` | SGD 初始学习率 |
+| `training.momentum` | SGD momentum |
+| `training.weight_decay` | 权重衰减 |
+| `training.seeds` | 实验一独立模型随机种子列表 |
+
+### 5.2 实验一配置
+
+| 配置字段 | 作用 |
+|---|---|
+| `scoring.methods` | 要执行的评分算法 |
+| `scoring.sample_sizes` | 不同评分估计样本数量 |
+| `scoring.main_sample_count` | 用于主要评分散点图的样本数量 |
+| `experiment1.match_max_samples` | 激活匹配使用的样本数 |
+| `experiment1.spatial_pool` | 卷积特征图匹配前的自适应池化尺寸 |
+| `experiment1.top_fraction` | Top-k/Bottom-k 比例 |
+| `experiment1.train_if_missing` | 检查点缺失时是否自动训练 |
+| `experiment1.force_retrain` | 是否强制覆盖已有检查点重新训练 |
+
+### 5.3 实验二配置
+
+| 配置字段 | 作用 |
+|---|---|
+| `experiment2.model_seeds` | 要进行剪枝的模型种子 |
+| `experiment2.scoring_methods` | 剪枝评分算法 |
+| `experiment2.target_layers` | 要进行结构化剪枝的层 |
+| `experiment2.prune_ratios` | 剪枝比例列表 |
+| `experiment2.strategies` | 要对比的剪枝/合并策略 |
+| `experiment2.score_samples` | 重要性评分使用的样本数 |
+| `experiment2.merge_samples` | 激活重构使用的样本数 |
+| `experiment2.merge_top_k` | 每个待删除分支使用多少个保留分支作为重构基底 |
+| `experiment2.ridge` | Ridge 正则化系数 |
+| `experiment2.finetune_epochs` | 剪枝后微调轮数，0 表示不微调 |
+| `experiment2.finetune_lr` | 剪枝后微调学习率 |
+| `experiment2.visualize` | 是否生成特征图可视化 |
+| `experiment2.max_visualizations` | 最多生成多少张合并可视化 |
+| `experiment2.save_pruned_models` | 是否保存每个剪枝后的模型检查点 |
+| `experiment2.force_retrain` | 是否强制重新训练指定 seed 的模型 |
+
+---
+
+## 6. 快速运行与正式运行建议
+
+### 6.1 先运行快速配置
+
+快速配置用于检查模型、评分、通道维度修改和结果文件流程。它们仍会在首次运行时下载官方 CIFAR-10 数据，但只训练较少样本和较少轮数，**不能用于正式实验结论**。
+
+```bash
+python scripts/run_experiment1.py --config configs/quick_experiment1.yaml
+python scripts/run_experiment2.py --config configs/quick_experiment2.yaml
+```
+
+### 6.2 正式运行
+
+确认快速实验通过后，再运行默认配置：
+
+```bash
+python scripts/run_experiment1.py --config configs/experiment1.yaml
+python scripts/run_experiment2.py --config configs/experiment2.yaml
+```
+
+实验一默认训练 5 个模型，并对模型两两组合进行分析；实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
+
+### 6.3 单独预训练模型
+
+也可以先显式训练模型并保存检查点：
+
+```bash
+python scripts/train_models.py --config configs/experiment1.yaml
+python scripts/train_models.py --config configs/experiment1.yaml --seeds 11,22,33
+```
+
+默认检查点位置：
+
+```
+outputs/checkpoints/alexcifarnet_seed_<seed>.pt
+```
+
+实验脚本会自动复用已有检查点，除非配置了 `force_retrain: true`。
+
+---
+
+## 7. 结果目录与文件解释
+
+### 7.1 实验一
+
+```
+outputs/
+├── checkpoints/
+└── experiment1/
+    ├── baseline_seed_*.json
+    ├── baseline_metrics.csv
+    ├── pair_metrics.csv
+    ├── aggregate_metrics.csv
+    ├── run_config.json
+    ├── scores/
+    ├── matching/
+    └── plots/
+```
+
+建议分析顺序：
+
+1. 先看 `baseline_metrics.csv`，确认不同随机种子的模型都完成了训练，基线准确率没有明显异常。
+2. 查看 `matching/` 中的相似度矩阵，观察匹配结构是否合理，以及相似度是否存在明显的强弱差异。
+3. 查看 `pair_metrics.csv` 中每个模型对的指标，避免只看汇总均值。
+4. 查看 `aggregate_metrics.csv`，比较不同评分算法、不同层和不同校准样本量下的结果。
+5. 查看 `plots/`，分析评分样本数量对 Spearman 相关性的影响。
+
+### 7.2 实验二
+
+```
+outputs/
+└── experiment2/
+    ├── baseline_seed_*.json
+    ├── pruning_results.csv
+    ├── run_config.json
+    ├── metadata/
+    ├── plots/
+    ├── visualizations/
+    └── pruned_models/       # save_pruned_models=true 时生成
+```
+
+建议重点比较相同 seed、评分方法、目标层和剪枝率下的四种策略，尤其是：
+
+- `pre_finetune_accuracy`：观察合并或删除本身的影响。
+- `accuracy`：观察经过可选微调后的最终性能。
+- `parameter_reduction` 与 `mac_reduction`：确认压缩程度是否一致。
+- `mean_reconstruction_r2`：分析被删除分支是否能够由保留分支近似重构。
+- `per_class_accuracy`：检查是否对特定类别造成明显损害。
+
+---
+
+## 8. 实现边界与实验注意事项
+
+1. **HRank 只用于卷积层。** HRank 的矩阵秩定义针对二维空间特征图，不直接用于 FC 神经元向量。
+2. **Group Fisher 是当前网络的通道门控特化实现。** 对当前串行 AlexCifarNet，每个输出滤波器/神经元作为一个门控组；不应将它描述成完整复现原论文在复杂计算图上的所有分组机制。
+3. **匈牙利匹配不等于语义完全相同。** 它寻找的是全局一对一相似度最大匹配。应报告完整相似矩阵和相似度分布，不能只用一个匹配索引证明通道语义一致。
+4. **LRN 会跨通道耦合。** AlexCifarNet 的卷积输出后存在 Local Response Normalization。物理删除通道会改变保留通道的归一化上下文，因此卷积层剪枝精度变化不仅来自权重转移。默认先分析 Conv2、FC1、FC2，Conv1 作为独立消融。
+5. **激活重构属于局部线性近似。** 重构系数在独立的匹配/重构样本上估计，再转移后续层权重。经过激活函数和 LRN 等非线性操作后，不保证网络输出严格不变。
+6. **参数加权平均是启发式基线。** 它用于验证按评分加权合并参数的想法，并非保持函数等价的严格合并规则。
+7. **MACs 是固定 AlexCifarNet 的分析估计。** 当前估计主要统计卷积与全连接矩阵乘加，不包含 LRN、池化和激活等操作；不能将其直接等同于真实设备上的延迟加速。
+8. **正式结论需要多随机种子。** 快速配置只用于流程检查。正式比较应增加独立训练种子，报告模型对/种子之间的均值与方差，并确保各对照使用相同的训练模型、样本拆分与剪枝比例。
+
+---
+
+## 9. 测试
+
+安装依赖后执行：
+
+```bash
+pytest -q
+```
+
+当前测试覆盖：
+
+- 原始 AlexCifarNet 的前向输出尺寸。
+- Conv1、Conv2、FC1、FC2 结构化剪枝后的维度闭合。
+- 激活重构合并及评分加权合并的前向检查。
+- Taylor、Group Fisher 评分向量维度。
+- HRank 卷积层评分输出。
+
+GitHub Actions 会在向 `main` 推送或提交 Pull Request 时自动运行 CPU 冒烟测试。测试通过与否请以仓库 Actions 页面中的实际运行状态为准。
+
+## 10. 参考论文
+
+- Molchanov et al., *Importance Estimation for Neural Network Pruning*, CVPR 2019.  
   https://openaccess.thecvf.com/content_CVPR_2019/papers/Molchanov_Importance_Estimation_for_Neural_Network_Pruning_CVPR_2019_paper.pdf
-- Lin et al., HRank: Filter Pruning Using High-Rank Feature Map, CVPR 2020.
+- Lin et al., *HRank: Filter Pruning Using High-Rank Feature Map*, CVPR 2020.  
   https://openaccess.thecvf.com/content_CVPR_2020/papers/Lin_HRank_Filter_Pruning_Using_High-Rank_Feature_Map_CVPR_2020_paper.pdf
-- Liu et al., Group Fisher Pruning for Practical Network Compression, ICML 2021.
+- Liu et al., *Group Fisher Pruning for Practical Network Compression*, ICML 2021.  
   https://proceedings.mlr.press/v139/liu21ab.html

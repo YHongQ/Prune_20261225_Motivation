@@ -1,63 +1,405 @@
-# Experiment Plan
+# 剪枝重要性一致性与冗余分支合并：实验计划
 
-## Research questions
+**项目：** Prune_20261225_Motivation  
+**数据集：** CIFAR-10  
+**模型：** AlexCifarNet（原 Permutation-DFL 项目中的 CIFAR-10 AlexNet 变体）  
+**实验组成：** 实验一与实验二分别启动、独立配置、结果分开保存。
 
-### RQ1 — Cross-model importance consistency
+---
 
-Given independently initialized and independently trained AlexCifarNet models on the same CIFAR-10 training split, do highly ranked filters/neurons have stronger functional correspondence than low-ranked filters/neurons?
+## 一、研究背景与目标
 
-Hypotheses:
+本项目围绕结构化剪枝中的两个问题展开。
 
-- H1: after activation-based one-to-one matching, importance rankings are positively correlated across model pairs.
-- H2: high-importance matched branches have greater activation similarity than low-importance matched branches.
-- H3: these patterns are detectable across more than one importance estimator and become more stable with additional scoring examples.
+### 研究问题 RQ1：跨模型的重要性评分是否具有一致性？
 
-### RQ2 — Intra-model redundancy and mergeability
+对于相同数据集、相同网络结构，但独立初始化和独立训练的两个模型，在训练完成后，使用同一种剪枝重要性估计算法进行通道/神经元评分：
 
-Can a low-importance output branch be removed with less accuracy loss by transferring its downstream contribution to similar surviving branches?
+- 高评分分支是否在两个模型中存在功能相似的对应分支？
+- 低评分分支是否具有更弱的跨模型功能一致性？
+- 这种关系是否会受到剪枝评分算法、网络层和评分样本数量的影响？
 
-Hypotheses:
+### 研究问题 RQ2：低重要性分支能否合并到相似的保留分支？
 
-- H4: some low-importance branches are well reconstructed by a small number of surviving branches.
-- H5: activation-reconstruction merging retains more accuracy than direct pruning at the same structured pruning ratio.
-- H6: reconstruction R-squared is positively associated with retained test accuracy, although the relationship may depend on the layer and scoring method.
+在同一个训练完成的模型内部：
 
-## Shared model and data
+- 低评分通道/神经元是否能够被一个或多个高相似度的保留分支重构？
+- 与直接删除相比，将分支信息转移到相似保留分支是否能减少准确率损失？
+- 被删除分支的特征结构能否在合并后的保留分支中得到近似保留？
 
-The model is AlexCifarNet, with 64/64 convolutional output channels and hidden FC widths 384/192. CIFAR-10 images are 32 x 32 RGB. CIFAR-10 training preprocessing follows the original project: random horizontal flip, random crop with padding 4, tensor conversion, and channel normalization by the standard CIFAR-10 mean and standard deviation. Evaluation data uses deterministic tensor conversion and normalization.
+两项研究相互关联，但不能预先把 RQ1 的结论当成 RQ2 成立的证据。跨模型一致性和模型内部冗余是两个需要分别验证的性质。
 
-The default class-stratified split reserves 45,000 training images, 2,500 scoring images, and 2,500 matching/reconstruction images. The official 10,000-image test set is used only for final evaluation. The score pool and matching pool are disjoint to reduce leakage between importance estimation and correspondence analysis.
+---
 
-## Experiment 1 — Cross-model consistency
+## 二、待验证假设
 
-1. Train one model per configured seed, independently, using the same architecture, training subset, and hyperparameters.
-2. Estimate Taylor, HRank, and Group Fisher gate importance on nested balanced subsets (default sizes 10, 50, 100, 250, 500).
-3. Extract activations on the separate matching subset. Conv maps are pooled to a configurable small spatial grid before vectorization; FC activations are compared across examples.
-4. For each model pair and layer, calculate the channel-by-channel cosine-similarity matrix and use the Hungarian algorithm to obtain a one-to-one maximum-similarity assignment.
-5. Under that assignment, calculate matched importance Spearman correlation, Top-k overlap, Bottom-k overlap, mean activation cosine, and similarity averages for high-, middle-, and low-importance matched pairs.
-6. Compare with a random-permutation mapping control and aggregate across all model pairs.
+- **H1：** 经过激活相似度匹配后，独立训练模型的重要性评分排序存在正相关。
+- **H2：** 高重要性匹配分支的激活相似度高于低重要性匹配分支。
+- **H3：** 上述现象可以在多种重要性估计算法下观察到，并且随着评分样本数量增加而更稳定。
+- **H4：** 部分低重要性分支能被少数保留分支的线性组合较好地重构。
+- **H5：** 在相同结构化剪枝比例下，基于激活重构的分支合并比直接删除保留更多测试准确率。
+- **H6：** 激活重构 R² 与合并后的模型性能保留程度存在一定关联，但这种关联可能依赖网络层和评分方法。
 
-Primary outputs: pair_metrics.csv, aggregate_metrics.csv, per-pair similarity heatmaps, matched score scatter plots, and sample-size stability curves.
+以上均是研究假设，不是预先设定的实验结论。
 
-## Experiment 2 — Pruning versus merging
+---
 
-1. Load the configured checkpoint or train it independently if it is missing.
-2. Estimate channel/neuron importance on the score pool.
-3. Extract activation vectors from the disjoint matching pool.
-4. For each configured layer, scoring estimator, and pruning ratio, remove the lowest-scoring output branches.
-5. Compare direct structural pruning with importance-weighted parameter merging, activation-reconstruction merging, and a random-merge control.
-6. Evaluate immediately after pruning and optionally after equal-duration fine-tuning.
-7. Record test accuracy/loss, per-class accuracy, parameter count, approximate MACs, and reconstruction quality.
-8. Visualize removed convolutional feature maps, recipient maps before merging, and recipient maps after merging.
+## 三、模型与数据集
 
-The target dimensions are changed structurally. The corresponding consumer dimensions are sliced and updated: Conv1 to Conv2 inputs, Conv2 to FC1 flattened channel blocks, FC1 to FC2 inputs, and FC2 to FC3 inputs.
+### 3.1 AlexCifarNet
 
-## Interpretation and controls
+模型结构如下：
 
-- HRank is convolution-only; vector FC activations do not have the same spatial matrix-rank interpretation.
-- Taylor and Group Fisher are estimated with explicit per-channel/per-neuron multiplicative gates.
-- The implementation's Group Fisher estimator is a per-branch gate Fisher specialization for this sequential architecture; it does not reproduce every graph-group selection detail of the paper.
-- The one-to-one Hungarian assignment is a functional matching aid, not proof of semantic identity.
-- LRN couples neighboring convolution channels. Structural removal changes the normalization context; Conv1/Conv2 pruning results should therefore be interpreted with this caveat.
-- Parameter averaging is a heuristic baseline. Activation reconstruction uses a local ridge-regression approximation and consumer-weight transfer, but does not guarantee exact functional equivalence.
-- MACs are a topology-specific analytical estimate, not measured device latency.
+| 层 | 输入/输出 | 结构化分支数 |
+|---|---|---:|
+| Conv1 | 3 → 64，卷积核 5×5 | 64 |
+| Conv2 | 64 → 64，卷积核 5×5 | 64 |
+| FC1 | 4096 → 384 | 384 |
+| FC2 | 384 → 192 | 192 |
+| FC3 | 192 → 10 | 分类输出，不作为隐藏层剪枝目标 |
+
+保留原模型中的 ReLU、MaxPool、Local Response Normalization（LRN）及分类结构。模型实现位于 `src/prune_motivation/model.py`。
+
+### 3.2 CIFAR-10 数据划分
+
+默认使用 CIFAR-10 官方训练集进行类别均衡拆分：
+
+| 子集 | 样本数 | 用途 |
+|---|---:|---|
+| 训练集 | 45,000 | 训练独立模型 |
+| 评分校准集 | 2,500 | 估计重要性评分 |
+| 匹配/重构集 | 2,500 | 激活匹配和重构 |
+| 官方测试集 | 10,000 | 最终模型评估 |
+
+数据拆分由 `data.split_seed` 控制。模型训练数据、评分校准数据和匹配/重构数据互不重叠。类别均衡抽样，避免样本类别组成不均衡影响通道评分与相似性估计。
+
+训练预处理参考原项目：随机水平翻转、32×32 随机裁剪（padding=4）、ToTensor、CIFAR-10 均值和标准差归一化。评分、匹配和测试使用确定性预处理。
+
+---
+
+## 四、实验一：跨模型重要性评分一致性分析
+
+### 4.1 实验目的
+
+验证独立训练模型之间，重要性评分是否能够在功能匹配之后呈现稳定的排序关系；重点比较高评分和低评分分支的激活相似度差异。
+
+### 4.2 独立模型训练
+
+默认训练种子：
+
+```yaml
+training:
+  seeds: [11, 22, 33, 44, 55]
+```
+
+每个种子分别初始化一个 AlexCifarNet，独立训练。所有模型使用相同训练集划分和训练超参数。五个模型形成十组两两组合：
+
+```
+number_of_pairs = 5 * 4 / 2 = 10
+```
+
+每个模型的检查点保存于 `outputs/checkpoints/`。实验一与实验二可以独立启动；实验二可以在缺少对应检查点时自行训练模型。
+
+### 4.3 重要性评分算法
+
+#### A. Taylor Importance
+
+在隐藏层后 ReLU 激活上考虑乘性门控变量：
+
+```
+a_tilde_c = m_c * a_c
+```
+
+单样本门控梯度为：
+
+```
+dL/dm_c = sum_spatial(a_c * dL/da_c)
+```
+
+当前实现以其绝对值在样本上的平均作为 Taylor 评分：
+
+```
+Taylor(c) = mean_n |dL_n/dm_c|
+```
+
+卷积通道在空间维度上求和；FC 层对每个神经元独立计算。
+
+#### B. HRank
+
+针对每个卷积通道，提取该通道的二维特征图，对每张图计算矩阵秩，并在校准样本上求平均：
+
+```
+HRank(c) = mean_n matrix_rank(F_c(x_n))
+```
+
+HRank 的该定义面向卷积空间特征图，因此实验不把它扩展为 FC 向量的空间秩评分。
+
+#### C. Group Fisher
+
+采用每个通道/神经元门控变量的经验 Fisher 估计：
+
+```
+Fisher(c) = mean_n (dL_n/dm_c)^2
+```
+
+当前 AlexCifarNet 是串行结构，因此每个输出滤波器/隐藏神经元作为一个门控组。该实现是针对当前网络的 Group Fisher 通道门控特化版本，并非完整复现原论文对于复杂计算图中全部 group 构造与资源归一化流程。
+
+### 4.4 跨模型激活匹配
+
+对同一个独立匹配集的输入样本，提取两个模型相同层的中间激活。
+
+- Conv 层：从后 ReLU/LRN/池化对应的特征接口提取通道输出；通道向量拼接多个样本与自适应池化后的空间位置。
+- FC 层：提取隐藏层神经元激活，在样本维度拼接。
+- 对模型 A 的每个分支和模型 B 的每个分支计算余弦相似度。
+- 使用匈牙利算法，获得总相似度最大的全局一对一匹配。
+
+得到相似度矩阵：
+
+```
+S[i,j] = cosine(activation_A[i], activation_B[j])
+```
+
+匹配目标：
+
+```
+mapping = argmax_assignment sum_i S[i, mapping[i]]
+```
+
+不直接用相同的通道索引代表相同功能分支。独立训练网络可能存在置换对称性，因此必须先进行功能匹配再比较重要性。
+
+### 4.5 样本规模实验
+
+默认评分样本数：
+
+```yaml
+scoring:
+  methods: [taylor, hrank, group_fisher]
+  sample_sizes: [10, 50, 100, 250, 500]
+  main_sample_count: 500
+```
+
+不同规模使用评分校准集的类别均衡前缀子集。激活匹配使用单独的匹配集，不与评分校准集混用。
+
+### 4.6 评价指标
+
+| 指标 | 定义/作用 |
+|---|---|
+| Spearman | 两模型经过匹配后的评分秩相关性 |
+| Top-k overlap | 两模型高评分分支的匹配重合比例 |
+| Bottom-k overlap | 两模型低评分分支的匹配重合比例 |
+| Matched cosine mean | 匹配通道/神经元的平均激活余弦相似度 |
+| High/Middle/Low importance cosine | 根据两侧匹配分支的平均评分百分位分组，比较激活相似度 |
+| Random mapping control | 将一个模型的映射随机打乱，比较随机映射下的相关性和相似度 |
+
+默认 Top-k/Bottom-k 比例为 20%。建议同时检查配对级指标和所有模型对的汇总结果，不能只报告一个总平均数。
+
+### 4.7 实验一输出
+
+目录：`outputs/experiment1/`
+
+- `baseline_metrics.csv`：独立模型的基线准确率、损失等指标。
+- `pair_metrics.csv`：每组模型对、每层、每种评分方法和样本数的统计结果。
+- `aggregate_metrics.csv`：配对结果按层、评分算法、样本规模汇总的均值和标准差。
+- `scores/*.npz`：每个模型的通道/神经元评分数组。
+- `matching/<seedA>_vs_<seedB>/<layer>/activation_similarity.png`：跨模型激活相似度热图。
+- `matching/` 下的评分散点图：经过功能匹配的评分对照。
+- `plots/`：不同评分校准样本数量下的 Spearman 稳定性图。
+- `run_config.json`：本次运行配置快照。
+
+建议分析顺序：基线模型表现 → 相似度矩阵 → 配对级评分一致性 → 汇总指标 → 样本数量稳定性。
+
+---
+
+## 五、实验二：低重要性分支的冗余与可合并性
+
+### 5.1 实验目的
+
+在同一个已训练模型内部，按重要性评分选择待删除分支。保持不同方法删除的结构分支数量相同，比较直接删除和信息合并对测试性能、模型规模以及特征表示的影响。
+
+### 5.2 剪枝比例和目标层
+
+默认剪枝比例：
+
+```yaml
+prune_ratios: [0.10, 0.20, 0.30, 0.40]
+```
+
+默认分析层为：
+
+```yaml
+target_layers: [conv2, fc1, fc2]
+```
+
+例如 64 通道层剪枝率为 25%，应删除 16 个通道并保留 48 个。所有对照方法必须使用同一个模型、同一评分数组和相同删除数量。
+
+Conv1 默认不纳入主实验，建议作为单独消融。原因是 AlexCifarNet 在卷积阶段使用 LRN，LRN 在通道维度存在局部耦合，物理移除通道会改变其他通道的归一化上下文。
+
+### 5.3 对照方法
+
+#### A. Direct Pruning
+
+直接删除评分最低的指定比例分支，同时移除下一层对应输入维度。作为剪枝基准。
+
+#### B. Parameter-Weighted Merging
+
+先根据激活相似度，为每个待删除分支寻找一个最相似的保留分支。再将生产层对应滤波器/神经元的参数按重要性评分进行加权平均，并把待删除分支对消费者层的权重贡献转移至目标保留分支。
+
+该方法直接检验原始提出的“按评分加权平均”思路，但它不是严格的函数保持变换。
+
+#### C. Activation-Reconstruction Merging
+
+对每个待删除分支 (j)，选择 Top-k 个与其激活最相似的保留分支 (R)，求解带 Ridge 正则项的线性重构：
+
+```
+h_j ≈ sum_r alpha[j,r] * h_r
+
+alpha* = argmin ||h_j - sum_r alpha[j,r] h_r||^2
+         + lambda * ||alpha||^2
+```
+
+将系数转移至消费者层：
+
+```
+W_consumer[:, r] += alpha[j,r] * W_consumer[:, j]
+```
+
+然后物理删除待删除分支。该方法保留的是下游网络对该分支线性贡献的近似，不保证经过所有非线性算子后函数严格等价。
+
+#### D. Random-Merge Control
+
+随机选择保留分支作为重构基底，并执行相同形式的线性重构与权重转移，用于验证相似性选择是否优于随机选择。
+
+### 5.4 结构化删除与维度同步
+
+程序会同时修改生产层输出和消费者层输入：
+
+| 被剪枝层 | 同步修改的下一层 |
+|---|---|
+| Conv1 | Conv2 输入通道 |
+| Conv2 | FC1 展平后的通道空间块 |
+| FC1 | FC2 输入神经元 |
+| FC2 | FC3 输入神经元 |
+
+Conv2 到 FC1 的维度修改尤其需要注意：一个卷积通道经过池化后对应一组连续的空间展平元素，剪枝时必须将这一整组输入维度一并切除，而不是只删除单个 FC 输入元素。
+
+### 5.5 评价指标
+
+| 指标 | 含义 |
+|---|---|
+| Accuracy | 剪枝/合并后测试准确率 |
+| Pre-finetune accuracy | 微调前测试准确率，体现剪枝/合并操作本身的影响 |
+| Loss | 测试集交叉熵 |
+| Per-class accuracy | CIFAR-10 十个类别各自的准确率 |
+| Parameters | 物理结构变更后的参数量 |
+| MACs | 对该 AlexCifarNet 拓扑计算的近似乘加运算量 |
+| Parameter reduction | 参数量相对原模型的减少比例 |
+| MAC reduction | MACs 相对原模型的减少比例 |
+| Reconstruction R² | 删除分支激活在校准集上被保留分支重构的拟合程度 |
+
+默认 `finetune_epochs=0`，即不进行微调。需要分析实际剪枝流程中的恢复能力时，可以设置统一的微调轮数和学习率，并同时报告微调前后的指标。
+
+### 5.6 特征图可视化
+
+对于卷积层激活重构合并，保存：
+
+1. 待删除通道的原始特征图。
+2. 目标保留通道合并前的特征图。
+3. 目标保留通道合并后的特征图。
+
+目录为 `outputs/experiment2/visualizations/`。
+
+注意，特征图对照展示的是目标保留通道的变化；拟合得到的 `h_j` 是对待删除通道的近似重构，并不是在网络中生成了一个物理的新通道。FC 层没有二维空间特征图，主要使用神经元向量和重构统计分析。
+
+### 5.7 实验二输出
+
+目录：`outputs/experiment2/`
+
+- `pruning_results.csv`：各方法的主要实验结果。
+- `baseline_seed_*.json`：原始模型基线表现。
+- `metadata/*.json`：待删除索引、保留索引、合并目标、重构系数和诊断指标。
+- `plots/`：不同剪枝率下各方法的准确率变化曲线。
+- `visualizations/`：卷积通道合并前后特征图对照。
+- `pruned_models/`：当 `save_pruned_models=true` 时保存物理结构剪枝模型。
+
+---
+
+## 六、实验控制与公平性
+
+为确保结果能够支撑研究判断，建议遵循以下控制原则：
+
+1. 不同模型使用完全相同的网络结构、训练集划分和训练超参数，只改变随机初始化种子。
+2. 评分校准集与跨模型匹配集分离，避免同一批样本既用于选择评分，又用于匹配后报告相似度。
+3. 所有模型对使用相同图片进行激活匹配，保证输入一致。
+4. 对不同评分算法，分别报告适用层；HRank 不应与 FC 层评分做不公平的空值比较。
+5. 实验二同一组对照必须使用同一训练模型、相同评分算法、相同目标层、相同剪枝比例和相同测试集。
+6. 如开启微调，各方法必须使用相同训练数据、优化器、微调轮数和学习率；同时保留微调前结果。
+7. 正式研究应使用多个独立训练随机种子，报告种子/模型对层面的均值和离散程度。快速配置只做流程检查，不作为正式研究数据。
+
+---
+
+## 七、实现边界与风险
+
+### 7.1 LRN 通道耦合
+
+原 AlexCifarNet 在卷积阶段使用 Local Response Normalization。LRN 对邻近通道做局部归一化，通道物理删除后，剩余通道的归一化上下文会改变。这可能使卷积剪枝精度变化不仅来自权重合并本身。主实验默认先分析 Conv2、FC1、FC2；Conv1 与其他卷积剪枝结果作为单独消融解释。
+
+### 7.2 激活重构不保证函数等价
+
+线性重构是在校准样本上对某层激活进行拟合。虽然将拟合系数转移到下一层权重具有明确的线性近似依据，但网络中存在 ReLU、LRN 和池化等操作，剪枝后函数仍可能发生变化。因此需要通过测试集准确率、损失及重构 R² 共同评估。
+
+### 7.3 匈牙利算法的解释
+
+匈牙利算法找到的是全局一对一相似度最大匹配，不意味着所有分支都有唯一语义概念。需要同时展示相似度矩阵和相似度分布，不能只把最佳映射本身当作语义相同性的证明。
+
+### 7.4 MACs 与实际推理速度
+
+当前 MACs 是按照 AlexCifarNet 的卷积和 FC 计算结构进行的估计，不包括 LRN、池化、激活等操作，也不是实测硬件延迟。因此只作为模型计算量变化的比较指标，不应直接宣称等比例加速。
+
+### 7.5 评分算法复现范围
+
+Taylor、HRank、Group Fisher 的实现细节需结合本项目结构解释。特别是当前 Group Fisher 属于串行网络上的门控 Fisher 特化；若后续研究需要严格对齐论文中的完整分组策略和资源归一化，需单独增加复现与验证。
+
+---
+
+## 八、推荐执行顺序
+
+### 阶段 1：流程检查
+
+运行 quick 配置，验证：
+
+- CIFAR-10 数据可正常加载。
+- AlexCifarNet 前向传播和训练可执行。
+- Taylor、HRank、Group Fisher 输出评分维度正确。
+- 跨模型激活匹配和指标文件能够生成。
+- 四种剪枝/合并策略修改网络维度后能够正常前向传播。
+- 结果 CSV、JSON 和可视化能够保存。
+
+### 阶段 2：正式实验一
+
+使用默认的五个随机种子，计算模型对之间的跨模型相似度与重要性排序关系。根据结果判断是否需要增加训练种子、评分样本数量或匹配样本数量。
+
+### 阶段 3：正式实验二
+
+先对 Conv2、FC1、FC2 执行单层结构化剪枝对照，扫描多个评分算法和剪枝比例。先报告未经微调的结果，再增加统一微调设置。
+
+### 阶段 4：结果分析与消融
+
+重点分析：
+
+- 高、低重要性分支的跨模型相似度差异。
+- 评分排序一致性是否随校准样本数改变。
+- 被删除分支的可重构程度是否与重要性评分相关。
+- 激活重构合并是否优于直接剪枝和随机合并。
+- 不同网络层是否表现出不同的冗余特性。
+- LRN 对卷积通道剪枝结果的影响。
+
+---
+
+## 九、参考论文
+
+1. Molchanov et al., *Importance Estimation for Neural Network Pruning*, CVPR 2019.  
+   https://openaccess.thecvf.com/content_CVPR_2019/papers/Molchanov_Importance_Estimation_for_Neural_Network_Pruning_CVPR_2019_paper.pdf
+2. Lin et al., *HRank: Filter Pruning Using High-Rank Feature Map*, CVPR 2020.  
+   https://openaccess.thecvf.com/content_CVPR_2020/papers/Lin_HRank_Filter_Pruning_Using_High-Rank_Feature_Map_CVPR_2020_paper.pdf
+3. Liu et al., *Group Fisher Pruning for Practical Network Compression*, ICML 2021.  
+   https://proceedings.mlr.press/v139/liu21ab.html
