@@ -90,7 +90,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
 
     monitor.log("数据集加载完成，准备剪枝/合并对比。")
     results_csv = output_dir / "pruning_results.csv"
-    rows = _read_previous_results(results_csv) if bool(exp_cfg.get("resume_results", True)) else []
+    rows = _read_previous_results(results_csv) if (bool(exp_cfg.get("resume_results", True)) and not bool(exp_cfg.get("force_retrain", False))) else []
     completed_keys = {
         _trial_key(row) for row in rows
     }
@@ -126,8 +126,8 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
         monitor.log(f"seed={seed} 基线评估完成，accuracy={baseline['accuracy']:.4f}")
 
         cache_dir = ensure_dir(str(output_dir / "cache"))
-        activation_cache = cache_dir / f"activations_seed_{seed}_n{merge_count}.npz"
-        if activation_cache.is_file():
+        activation_cache = cache_dir / f"activations_seed_{seed}_n{merge_count}_pool{int(exp_cfg.get('spatial_pool', 4))}.npz"
+        if activation_cache.is_file() and not bool(exp_cfg.get("force_retrain", False)):
             with np.load(activation_cache) as cached:
                 calibration = {name: cached[name].copy() for name in cached.files}
             monitor.log(f"复用已有匹配激活缓存：{activation_cache.name}")
@@ -142,7 +142,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
             monitor.update(stage="importance_scoring", seed=seed, scoring_method=method, score_samples=score_count)
             monitor.log(f"估计重要性：seed={seed}, method={method}, samples={score_count}")
             score_cache = cache_dir / f"scores_seed_{seed}_{method}_n{score_count}.npz"
-            if score_cache.is_file():
+            if score_cache.is_file() and not bool(exp_cfg.get("force_retrain", False)):
                 with np.load(score_cache) as cached:
                     scores_by_layer = {name: cached[name].copy() for name in cached.files}
                 monitor.log(f"复用已有重要性评分缓存：{score_cache.name}")
