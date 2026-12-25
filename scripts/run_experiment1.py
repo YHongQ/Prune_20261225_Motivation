@@ -11,7 +11,7 @@ from prune_motivation.experiment1 import run_experiment1
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run experiment 1: cross-model importance consistency.")
+    parser = argparse.ArgumentParser(description="运行实验一：跨模型剪枝重要性一致性分析。")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "configs" / "experiment1.yaml"))
     parser.add_argument("--device", choices=["cuda:0", "cuda:1"], default=None, help="覆盖 YAML 中的 GPU 设备设置。")
     args = parser.parse_args()
