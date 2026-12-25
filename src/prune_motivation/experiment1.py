@@ -50,7 +50,7 @@ def run_experiment1(config: dict, project_root: str):
     base_metrics = []
 
     for seed in seeds:
-        print(f"[Experiment 1] seed={seed}: loading/training model")
+        print(f"[实验一] seed={seed}: loading/training model")
         model = load_or_train(
             seed, str(output_dir.parent), bundle["train_loader"], train_cfg,
             device, train_if_missing=bool(exp_cfg.get("train_if_missing", True)),
@@ -68,7 +68,7 @@ def run_experiment1(config: dict, project_root: str):
                 pin_memory=device.type == "cuda",
             )
             for method in methods:
-                print(f"  scoring method={method}, samples={sample_count}")
+                print(f"  评分方法={method}, 样本数={sample_count}")
                 scores = estimate_importance(
                     model, score_loader, method, device, max_samples=sample_count
                 )
