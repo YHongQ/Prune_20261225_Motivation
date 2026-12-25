@@ -5,15 +5,15 @@ import torch.nn as nn
 
 
 class AlexCifarNet(nn.Module):
-    """AlexNet variant for CIFAR-10, adapted from the original project.
+    """参考原项目改写的 CIFAR-10 AlexNet 变体。
 
-    Original layout:
+    原始网络结构：
       Conv(3,64,5) -> ReLU -> Pool -> LRN -> Conv(64,64,5) -> ReLU
       -> LRN -> Pool -> FC(4096,384) -> ReLU -> FC(384,192)
       -> ReLU -> FC(192,10).
 
-    The flatten operation is dynamic so structurally pruned convolutional
-    channels can be removed together with their downstream FC input blocks.
+    展平维度由实际特征图动态决定，因此结构化删除卷积通道时，
+    可以同步删除后续全连接层中对应的输入权重块。
     """
 
     def __init__(self, num_classes: int = 10):
@@ -49,8 +49,7 @@ class AlexCifarNet(nn.Module):
         return self.classifier[-1](hidden), hidden
 
 
-# Importance is measured on post-ReLU outputs. The probe layer used for
-# activation reconstruction is downstream of pooling/LRN where applicable.
+# 重要性在 ReLU 后的激活上计算；重构实验使用的探测层位于相应池化/LRN 操作之后。
 IMPORTANCE_MODULES: Dict[str, str] = {
     "conv1": "features.1",
     "conv2": "features.5",
@@ -58,8 +57,8 @@ IMPORTANCE_MODULES: Dict[str, str] = {
     "fc2": "classifier.3",
 }
 PROBE_MODULES: Dict[str, str] = {
-    "conv1": "features.3",   # after pool + LRN
-    "conv2": "features.7",   # after LRN + pool, before flatten
+    "conv1": "features.3",   # 位于池化与 LRN 之后
+    "conv2": "features.7",   # 位于 LRN 与池化之后、展平之前
     "fc1": "classifier.1",
     "fc2": "classifier.3",
 }
@@ -81,17 +80,17 @@ def count_parameters(model: nn.Module) -> int:
 
 
 def model_macs(model: AlexCifarNet, input_size: int = 32) -> int:
-    """Approximate MACs for this fixed AlexCifarNet topology."""
+    """针对当前 AlexCifarNet 固定结构估算乘加运算量（MACs）。"""
     conv1 = model.features[0]
     conv2 = model.features[4]
     fc1, fc2, fc3 = model.classifier[0], model.classifier[2], model.classifier[4]
     h1 = input_size
     h2 = (h1 + 2 * conv1.padding[0] - conv1.dilation[0] *
           (conv1.kernel_size[0] - 1) - 1) // conv1.stride[0] + 1
-    h2 = (h2 + 2 * 1 - 3) // 2 + 1  # first 3x3, stride-2 pool
+    h2 = (h2 + 2 * 1 - 3) // 2 + 1  # 第一个 3×3、步长为 2 的池化层
     h3 = (h2 + 2 * conv2.padding[0] - conv2.dilation[0] *
           (conv2.kernel_size[0] - 1) - 1) // conv2.stride[0] + 1
-    h3 = (h3 + 2 * 1 - 3) // 2 + 1  # second pool
+    h3 = (h3 + 2 * 1 - 3) // 2 + 1  # 第二个池化层
     conv1_macs = conv1.out_channels * input_size * input_size * (
         conv1.in_channels * conv1.kernel_size[0] * conv1.kernel_size[1]
     )
