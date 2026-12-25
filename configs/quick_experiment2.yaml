@@ -26,6 +26,7 @@ training:
 scoring:
   methods: [taylor]
 experiment2:
+  resume_results: true
   train_if_missing: true
   force_retrain: false
   model_seeds: [1]
