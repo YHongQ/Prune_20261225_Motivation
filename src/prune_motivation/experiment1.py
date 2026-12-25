@@ -10,10 +10,28 @@ from .matching import (
 from .plotting import plot_heatmap, plot_sample_size_stability, plot_scatter
 from .scoring import estimate_importance
 from .train import evaluate, load_or_train
-from .utils import ensure_dir, resolve_device, save_json, write_csv
+from .utils import RunMonitor, device_summary, ensure_dir, resolve_device, save_json, write_csv
 
 
 def run_experiment1(config: dict, project_root: str):
+    output_root = Path(config.get("output_dir", "./outputs")).expanduser()
+    if not output_root.is_absolute():
+        output_root = Path(project_root) / output_root
+    monitor = RunMonitor(str(output_root / "experiment1"), "experiment1")
+    monitor.start(config_file="configs/experiment1.yaml")
+    try:
+        result = _run_experiment1(config, project_root, monitor)
+        monitor.complete(result_dir=result)
+        return result
+    except KeyboardInterrupt:
+        monitor.interrupt()
+        raise
+    except Exception as exc:
+        monitor.fail(exc)
+        raise
+
+
+def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
     data_cfg = dict(config.get("data", {}))
     train_cfg = config.get("training", {})
     exp_cfg = config.get("experiment1", {})
@@ -27,9 +45,12 @@ def run_experiment1(config: dict, project_root: str):
     data_cfg["root"] = str(data_root.resolve())
     output_dir = output_dir / "experiment1"
     ensure_dir(str(output_dir))
-    device = resolve_device(config.get("device", "auto"))
+    device = resolve_device(config.get("device", "cuda:1"))
+    monitor.log("运行设备已确认", **device_summary(device))
+    monitor.update(stage="loading_dataset", data_root=data_cfg["root"])
     bundle = build_cifar10_bundle(data_cfg, split_seed=int(data_cfg.get("split_seed", 2026)))
 
+    monitor.log("数据集加载完成，开始独立模型实验。")
     seeds = [int(value) for value in train_cfg.get("seeds", [11, 22, 33, 44, 55])]
     if len(set(seeds)) < 2:
         raise ValueError("Experiment 1 requires at least two distinct training seeds.")
@@ -49,13 +70,15 @@ def run_experiment1(config: dict, project_root: str):
     feature_cache = {}
     base_metrics = []
 
-    for seed in seeds:
-        print(f"[实验一] seed={seed}: loading/training model")
+    for seed_index, seed in enumerate(seeds, start=1):
+        monitor.update(stage="model_training_or_loading", seed=seed, seed_index=seed_index, total_seeds=len(seeds))
+        monitor.log(f"模型准备：seed={seed} ({seed_index}/{len(seeds)})")
         model = load_or_train(
             seed, str(output_dir.parent), bundle["train_loader"], train_cfg,
             device, train_if_missing=bool(exp_cfg.get("train_if_missing", True)),
             force_retrain=bool(exp_cfg.get("force_retrain", False)),
         )
+        monitor.log(f"seed={seed} 模型已就绪，开始测试集基线评估。")
         base = evaluate(model, bundle["test_loader"], device)
         base_metrics.append({"seed": seed, **base})
         save_json(str(output_dir / f"baseline_seed_{seed}.json"), base)
@@ -68,7 +91,8 @@ def run_experiment1(config: dict, project_root: str):
                 pin_memory=device.type == "cuda",
             )
             for method in methods:
-                print(f"  评分方法={method}, 样本数={sample_count}")
+                monitor.update(stage="importance_scoring", seed=seed, scoring_method=method, score_samples=sample_count)
+                monitor.log(f"重要性评分：seed={seed}, method={method}, samples={sample_count}")
                 scores = estimate_importance(
                     model, score_loader, method, device, max_samples=sample_count
                 )
@@ -87,6 +111,8 @@ def run_experiment1(config: dict, project_root: str):
             num_workers=int(data_cfg.get("num_workers", 0)),
             pin_memory=device.type == "cuda",
         )
+        monitor.update(stage="activation_extraction", seed=seed, match_samples=match_count)
+        monitor.log(f"提取 seed={seed} 的匹配集激活，样本数={match_count}")
         feature_cache[seed] = extract_activation_vectors(
             model, match_loader, device, max_samples=match_count,
             spatial_pool=int(exp_cfg.get("spatial_pool", 4)),
@@ -99,8 +125,10 @@ def run_experiment1(config: dict, project_root: str):
         sample_sizes, key=lambda value: abs(value - main_sample_count)
     )
     pair_index = 0
-    for seed_a, seed_b in itertools.combinations(seeds, 2):
+    total_pairs = len(seeds) * (len(seeds) - 1) // 2
+    for pair_number, (seed_a, seed_b) in enumerate(itertools.combinations(seeds, 2), start=1):
         for layer in ("conv1", "conv2", "fc1", "fc2"):
+            monitor.update(stage="cross_model_matching", pair=f"{seed_a}_vs_{seed_b}", pair_index=pair_number, total_pairs=total_pairs, layer=layer)
             vectors_a = feature_cache[seed_a][layer]
             vectors_b = feature_cache[seed_b][layer]
             similarity = _similarity(vectors_a, vectors_b)
@@ -161,7 +189,7 @@ def run_experiment1(config: dict, project_root: str):
                     f"{layer} / {method}: sample-size stability",
                 )
     save_json(str(output_dir / "run_config.json"), config)
-    print(f"[Experiment 1] complete. Results: {output_dir}")
+    monitor.log(f"实验一计算完成，结果目录：{output_dir}")
     return str(output_dir)
 
 
