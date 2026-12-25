@@ -384,14 +384,16 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
         return model.to(device)
 
     resume_state = None
-    if os.path.isfile(latest_path) and not force_retrain and bool(
-        training_config.get("resume_from_checkpoint", True)
-    ):
+    resume_enabled = bool(training_config.get("resume_from_checkpoint", True))
+    if os.path.isfile(latest_path) and not force_retrain and resume_enabled:
         resume_state = _torch_load(latest_path)
         _training_log(
             log_path,
             f"发现训练检查点：{latest_path}；将自动尝试恢复训练。",
         )
+    elif os.path.isfile(latest_path) and not force_retrain and not resume_enabled:
+        os.remove(latest_path)
+        _training_log(log_path, "resume_from_checkpoint=false：移除旧断点并从头训练。")
 
     if resume_state is None and not train_if_missing:
         raise FileNotFoundError(
