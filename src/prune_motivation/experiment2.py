@@ -42,7 +42,7 @@ def run_experiment2(config: dict, project_root: str):
 
 def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     data_cfg = dict(config.get("data", {}))
-    train_cfg = config.get("training", {})
+    train_cfg = dict(config.get("training", {}))
     exp_cfg = config.get("experiment2", {})
     output_dir = Path(config.get("output_dir", "./outputs")).expanduser()
     if not output_dir.is_absolute():
@@ -51,6 +51,10 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     if not data_root.is_absolute():
         data_root = Path(project_root) / data_root
     data_cfg["root"] = str(data_root.resolve())
+    train_cfg["_data_signature"] = {
+        key: data_cfg.get(key)
+        for key in ("root", "split_seed", "train_samples", "batch_size", "num_workers")
+    }
     output_dir = output_dir / "experiment2"
     ensure_dir(str(output_dir))
     device = resolve_device(config.get("device", "cuda:1"))
