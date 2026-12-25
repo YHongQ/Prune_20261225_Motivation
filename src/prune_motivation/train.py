@@ -349,11 +349,30 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
     status_path = str(checkpoint_dir / f"training_seed_{seed}_status.json")
     log_path = str(checkpoint_dir / f"training_seed_{seed}.log")
 
+    forced_resume_state = None
     if force_retrain:
-        for path in (final_path, latest_path):
-            if os.path.exists(path):
-                os.remove(path)
-        _training_log(log_path, f"force_retrain=true：清理 seed={seed} 的旧检查点。")
+        # 首次强制重训时清理旧模型；若这次重训曾被中断，则保留当前配置下的 latest 检查点。
+        if os.path.isfile(latest_path):
+            candidate = _torch_load(latest_path)
+            compatible = (
+                int(candidate.get("seed", seed)) == seed
+                and _training_signature(candidate.get("training_config", {}))
+                == _training_signature(training_config)
+            )
+            is_incomplete = not bool(candidate.get("complete", False))
+            if compatible and (is_incomplete or not os.path.isfile(final_path)):
+                forced_resume_state = candidate
+                if os.path.isfile(final_path):
+                    os.remove(final_path)
+                _training_log(log_path, "检测到本次强制重训的中断检查点，保留并继续恢复。")
+            else:
+                for path in (final_path, latest_path):
+                    if os.path.exists(path):
+                        os.remove(path)
+                _training_log(log_path, f"force_retrain=true：清理 seed={seed} 的旧检查点。")
+        elif os.path.isfile(final_path):
+            os.remove(final_path)
+            _training_log(log_path, f"force_retrain=true：删除旧的完整模型检查点：{final_path}")
 
     if os.path.isfile(final_path) and not force_retrain:
         checkpoint = _torch_load(final_path)
@@ -383,15 +402,15 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
         _training_log(log_path, f"载入已有完整模型：{final_path}")
         return model.to(device)
 
-    resume_state = None
+    resume_state = forced_resume_state
     resume_enabled = bool(training_config.get("resume_from_checkpoint", True))
-    if os.path.isfile(latest_path) and not force_retrain and resume_enabled:
+    if resume_state is None and os.path.isfile(latest_path) and not force_retrain and resume_enabled:
         resume_state = _torch_load(latest_path)
         _training_log(
             log_path,
             f"发现训练检查点：{latest_path}；将自动尝试恢复训练。",
         )
-    elif os.path.isfile(latest_path) and not force_retrain and not resume_enabled:
+    elif resume_state is None and os.path.isfile(latest_path) and not force_retrain and not resume_enabled:
         os.remove(latest_path)
         _training_log(log_path, "resume_from_checkpoint=false：移除旧断点并从头训练。")
 
