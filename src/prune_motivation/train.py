@@ -1,16 +1,68 @@
 import os
+import random
+import signal
+import time
+import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Dict
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from .model import AlexCifarNet, build_model
-from .utils import seed_everything
+from .utils import gpu_memory_summary, save_json, seed_everything
 
 
-@torch.no_grad()
+def _atomic_torch_save(value: dict, path: str) -> None:
+    """先写临时文件，再原子替换，降低中断造成检查点损坏的风险。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".tmp")
+    torch.save(value, temporary)
+    os.replace(temporary, target)
+
+
+def _torch_load(path: str):
+    """兼容不同 PyTorch 版本读取本项目自己生成的检查点。"""
+    try:
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
+
+
+def _rng_state() -> dict:
+    return {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+    }
+
+
+def _restore_rng_state(state: dict) -> None:
+    if not state:
+        return
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if state.get("cuda") is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
+
+
+def _training_log(path: str, message: str) -> None:
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S%z")
+    line = f"[{stamp}] {message}"
+    print(line, flush=True)
+    if path:
+        log_path = Path(path)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
 def evaluate(model: AlexCifarNet, loader: DataLoader, device: torch.device) -> Dict[str, float]:
     model.eval()
     total_loss = 0.0
@@ -44,7 +96,16 @@ def evaluate(model: AlexCifarNet, loader: DataLoader, device: torch.device) -> D
 
 def train_model(model: AlexCifarNet, train_loader: DataLoader,
                 training_config: dict, device: torch.device,
-                seed: int) -> dict:
+                seed: int, resume_state: dict = None,
+                checkpoint_file: str = None, status_file: str = None,
+                log_file: str = None) -> dict:
+    """训练模型，并按 epoch 保存包含优化器状态的可恢复检查点。
+
+    中断后会从最近一个完整 epoch 继续训练；当前未完成的 epoch 会在重启时重做。
+    """
+    if device.type != "cuda" or not torch.cuda.is_available():
+        raise RuntimeError("训练阶段强制要求 CUDA GPU，禁止使用 CPU。")
+
     seed_everything(seed)
     model.to(device)
     optimizer = torch.optim.SGD(
@@ -55,33 +116,204 @@ def train_model(model: AlexCifarNet, train_loader: DataLoader,
         nesterov=bool(training_config.get("nesterov", False)),
     )
     epochs = int(training_config.get("epochs", 50))
+    if epochs < 1:
+        raise ValueError("training.epochs 必须大于 0。")
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(epochs, 1)
     )
+
     history = []
-    for epoch in range(epochs):
-        model.train()
-        loss_sum = 0.0
-        correct = 0
-        count = 0
-        for images, labels in train_loader:
-            images = images.to(device, non_blocking=True)
-            labels = labels.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            logits = model(images)
-            loss = F.cross_entropy(logits, labels)
-            loss.backward()
-            optimizer.step()
-            loss_sum += float(loss.item()) * labels.size(0)
-            correct += int((logits.argmax(dim=1) == labels).sum().item())
-            count += int(labels.size(0))
-        scheduler.step()
-        history.append({
-            "epoch": epoch + 1,
-            "train_loss": loss_sum / max(count, 1),
-            "train_accuracy": correct / max(count, 1),
-            "lr": optimizer.param_groups[0]["lr"],
+    start_epoch = 0
+    if resume_state is not None:
+        saved_config = resume_state.get("training_config", {})
+        if saved_config != training_config:
+            raise RuntimeError(
+                "发现未完成的训练检查点，但训练配置与当前配置不一致。"
+                "为避免错误恢复，请恢复原配置，或设置 force_retrain=true 重新训练。"
+            )
+        if int(resume_state.get("seed", seed)) != seed:
+            raise RuntimeError("训练检查点中的随机种子与当前配置不一致。")
+        model.load_state_dict(resume_state["model_state"])
+        if "optimizer_state" in resume_state:
+            optimizer.load_state_dict(resume_state["optimizer_state"])
+        if "scheduler_state" in resume_state:
+            scheduler.load_state_dict(resume_state["scheduler_state"])
+        history = list(resume_state.get("training_history", []))
+        start_epoch = int(resume_state.get("completed_epoch", 0))
+        _restore_rng_state(resume_state.get("rng_state", {}))
+        _training_log(
+            log_file,
+            f"从检查点恢复：seed={seed}, 已完成 epoch={start_epoch}/{epochs}",
+        )
+
+    if len(train_loader) == 0:
+        raise ValueError("训练 DataLoader 为空，请检查数据集拆分配置。")
+
+    log_every_steps = max(1, int(training_config.get("log_every_steps", 50)))
+    checkpoint_every = max(1, int(training_config.get("checkpoint_every_epochs", 1)))
+    total_steps = len(train_loader)
+    epoch_durations = []
+    status = {
+        "status": "running",
+        "seed": seed,
+        "device": str(device),
+        "total_epochs": epochs,
+        "last_completed_epoch": start_epoch,
+        "started_at": datetime.now().astimezone().isoformat(),
+        "checkpoint_file": checkpoint_file,
+    }
+    if status_file:
+        save_json(status_file, status)
+
+    # 将 SIGTERM 转为 KeyboardInterrupt，使程序尽量写出中断状态。
+    previous_sigterm = None
+    try:
+        previous_sigterm = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, lambda _sig, _frame: (_ for _ in ()).throw(KeyboardInterrupt()))
+    except (ValueError, OSError):
+        previous_sigterm = None
+
+    try:
+        for epoch_index in range(start_epoch, epochs):
+            epoch_number = epoch_index + 1
+            epoch_start = time.perf_counter()
+            model.train()
+            loss_sum = 0.0
+            correct = 0
+            count = 0
+
+            for step, (images, labels) in enumerate(train_loader, start=1):
+                images = images.to(device, non_blocking=True)
+                labels = labels.to(device, non_blocking=True)
+                optimizer.zero_grad(set_to_none=True)
+                logits = model(images)
+                loss = F.cross_entropy(logits, labels)
+                loss.backward()
+                optimizer.step()
+
+                batch_count = int(labels.size(0))
+                loss_sum += float(loss.item()) * batch_count
+                correct += int((logits.argmax(dim=1) == labels).sum().item())
+                count += batch_count
+
+                if step == 1 or step % log_every_steps == 0 or step == total_steps:
+                    elapsed = max(time.perf_counter() - epoch_start, 1e-9)
+                    message = (
+                        f"seed={seed} | epoch={epoch_number}/{epochs} "
+                        f"| batch={step}/{total_steps} "
+                        f"| loss={loss_sum / max(count, 1):.5f} "
+                        f"| accuracy={correct / max(count, 1):.4f} "
+                        f"| speed={count / elapsed:.1f} images/s"
+                    )
+                    _training_log(log_file, message)
+                    status.update({
+                        "current_epoch": epoch_number,
+                        "current_batch": step,
+                        "total_batches": total_steps,
+                        "seen_images": count,
+                        "current_train_loss": loss_sum / max(count, 1),
+                        "current_train_accuracy": correct / max(count, 1),
+                        **gpu_memory_summary(device),
+                    })
+                    if status_file:
+                        save_json(status_file, status)
+
+            scheduler.step()
+            epoch_seconds = time.perf_counter() - epoch_start
+            epoch_durations.append(epoch_seconds)
+            row = {
+                "epoch": epoch_number,
+                "train_loss": loss_sum / max(count, 1),
+                "train_accuracy": correct / max(count, 1),
+                "lr": optimizer.param_groups[0]["lr"],
+                "epoch_seconds": epoch_seconds,
+            }
+            history.append(row)
+
+            completed_epoch = epoch_number
+            checkpoint = {
+                "model_state": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+                "optimizer_state": optimizer.state_dict(),
+                "scheduler_state": scheduler.state_dict(),
+                "completed_epoch": completed_epoch,
+                "seed": seed,
+                "training_history": history,
+                "training_config": dict(training_config),
+                "rng_state": _rng_state(),
+                "complete": completed_epoch >= epochs,
+                "saved_at": datetime.now().astimezone().isoformat(),
+            }
+            if checkpoint_file and (
+                completed_epoch % checkpoint_every == 0 or completed_epoch >= epochs
+            ):
+                _atomic_torch_save(checkpoint, checkpoint_file)
+
+            average_epoch_time = sum(epoch_durations) / len(epoch_durations)
+            remaining_seconds = max(0, epochs - completed_epoch) * average_epoch_time
+            status.update({
+                "status": "running",
+                "last_completed_epoch": completed_epoch,
+                "current_epoch": completed_epoch,
+                "current_batch": total_steps,
+                "total_batches": total_steps,
+                "train_loss": row["train_loss"],
+                "train_accuracy": row["train_accuracy"],
+                "learning_rate": row["lr"],
+                "epoch_seconds": epoch_seconds,
+                "estimated_remaining_seconds": remaining_seconds,
+                "updated_at": datetime.now().astimezone().isoformat(),
+                **gpu_memory_summary(device),
+            })
+            if status_file:
+                save_json(status_file, status)
+            _training_log(
+                log_file,
+                f"epoch 完成：{epoch_number}/{epochs} | "
+                f"loss={row['train_loss']:.5f} | acc={row['train_accuracy']:.4f} "
+                f"| lr={row['lr']:.6g} | 用时={epoch_seconds / 60:.1f} min "
+                f"| 预计剩余={remaining_seconds / 60:.1f} min",
+            )
+
+    except KeyboardInterrupt:
+        status.update({
+            "status": "interrupted",
+            "last_completed_epoch": len(history),
+            "interrupted_at": datetime.now().astimezone().isoformat(),
+            "message": "训练被中断；恢复时从最近一个完整 epoch 的检查点继续。",
         })
+        if status_file:
+            save_json(status_file, status)
+        _training_log(log_file, "训练被中断；最近一个完整 epoch 的检查点已保留。")
+        raise
+    except Exception as exc:
+        status.update({
+            "status": "failed",
+            "last_completed_epoch": start_epoch + len(history) - (len(resume_state.get("training_history", [])) if resume_state else 0),
+            "failed_at": datetime.now().astimezone().isoformat(),
+            "error_type": type(exc).__name__,
+            "error_message": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+        if status_file:
+            save_json(status_file, status)
+        _training_log(log_file, f"训练异常：{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        if previous_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+            except (ValueError, OSError):
+                pass
+
+    status.update({
+        "status": "completed",
+        "last_completed_epoch": epochs,
+        "finished_at": datetime.now().astimezone().isoformat(),
+        **gpu_memory_summary(device),
+    })
+    if status_file:
+        save_json(status_file, status)
+    _training_log(log_file, f"训练全部完成：seed={seed}, epochs={epochs}")
     return {"history": history}
 
 
@@ -89,30 +321,101 @@ def checkpoint_path(output_dir: str, seed: int) -> str:
     return str(Path(output_dir) / "checkpoints" / f"alexcifarnet_seed_{seed}.pt")
 
 
+def latest_checkpoint_path(output_dir: str, seed: int) -> str:
+    return str(Path(output_dir) / "checkpoints" / f"alexcifarnet_seed_{seed}_latest.pt")
+
+
 def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
                   training_config: dict, device: torch.device,
                   train_if_missing: bool = True,
                   force_retrain: bool = False) -> AlexCifarNet:
-    path = checkpoint_path(output_dir, seed)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    if os.path.isfile(path) and not force_retrain:
-        checkpoint = torch.load(path, map_location="cpu")
+    """加载已完成模型；若只有 latest 检查点，则自动从中断处恢复。"""
+    if device.type != "cuda" or not torch.cuda.is_available():
+        raise RuntimeError("load_or_train 强制要求 CUDA GPU，禁止使用 CPU。")
+
+    final_path = checkpoint_path(output_dir, seed)
+    latest_path = latest_checkpoint_path(output_dir, seed)
+    checkpoint_dir = Path(final_path).parent
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    status_path = str(checkpoint_dir / f"training_seed_{seed}_status.json")
+    log_path = str(checkpoint_dir / f"training_seed_{seed}.log")
+
+    if force_retrain:
+        for path in (final_path, latest_path):
+            if os.path.exists(path):
+                os.remove(path)
+        _training_log(log_path, f"force_retrain=true：清理 seed={seed} 的旧检查点。")
+
+    if os.path.isfile(final_path) and not force_retrain:
+        checkpoint = _torch_load(final_path)
         model = build_model(num_classes=10)
         state = checkpoint.get("model_state", checkpoint)
         model.load_state_dict(state)
+        save_json(status_path, {
+            "status": "loaded_existing",
+            "seed": seed,
+            "device": str(device),
+            "checkpoint_file": final_path,
+            "loaded_at": datetime.now().astimezone().isoformat(),
+            "completed_epoch": checkpoint.get("completed_epoch"),
+        })
+        _training_log(log_path, f"载入已有完整模型：{final_path}")
         return model.to(device)
 
-    if not os.path.isfile(path) and not train_if_missing:
-        raise FileNotFoundError(
-            f"Checkpoint not found: {path}. Set train_if_missing=true or train it first."
+    resume_state = None
+    if os.path.isfile(latest_path) and not force_retrain and bool(
+        training_config.get("resume_from_checkpoint", True)
+    ):
+        resume_state = _torch_load(latest_path)
+        _training_log(
+            log_path,
+            f"发现训练检查点：{latest_path}；将自动尝试恢复训练。",
         )
+
+    if resume_state is None and not train_if_missing:
+        raise FileNotFoundError(
+            f"未找到完整模型检查点：{final_path}。"
+            f"请启用 train_if_missing，或先运行 scripts/train_models.py。"
+        )
+
+    from .utils import device_summary
+    gpu_info = device_summary(device)
+    _training_log(
+        log_path,
+        f"开始准备训练：seed={seed}, device={device}, GPU={gpu_info['gpu_name']}, "
+        f"epochs={training_config.get('epochs', 50)}",
+    )
     seed_everything(seed)
     model = build_model(num_classes=10)
-    train_result = train_model(model, train_loader, training_config, device, seed)
-    torch.save({
+    result = train_model(
+        model, train_loader, training_config, device, seed,
+        resume_state=resume_state,
+        checkpoint_file=latest_path,
+        status_file=status_path,
+        log_file=log_path,
+    )
+    final_checkpoint = {
         "model_state": {k: v.detach().cpu() for k, v in model.state_dict().items()},
         "seed": seed,
-        "training_history": train_result["history"],
-        "training_config": training_config,
-    }, path)
+        "training_history": result["history"],
+        "training_config": dict(training_config),
+        "completed_epoch": int(training_config.get("epochs", 50)),
+        "complete": True,
+        "device": str(device),
+        "gpu_name": gpu_info["gpu_name"],
+        "saved_at": datetime.now().astimezone().isoformat(),
+    }
+    _atomic_torch_save(final_checkpoint, final_path)
+    _training_log(log_path, f"最终模型已保存：{final_path}")
+    save_json(status_path, {
+        "status": "completed",
+        "seed": seed,
+        "device": str(device),
+        "checkpoint_file": final_path,
+        "latest_checkpoint_file": latest_path,
+        "completed_epoch": final_checkpoint["completed_epoch"],
+        "total_epochs": int(training_config.get("epochs", 50)),
+        "finished_at": datetime.now().astimezone().isoformat(),
+        **gpu_info,
+    })
     return model.to(device)
