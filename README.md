@@ -376,6 +376,13 @@ device: cuda:0
 python scripts/train_models.py --config configs/experiment1.yaml --device cuda:0
 ~~~
 
+实验一、实验二也支持命令行切换 GPU，不必修改 YAML：
+
+~~~bash
+python scripts/run_experiment1.py --config configs/experiment1.yaml --device cuda:0
+python scripts/run_experiment2.py --config configs/experiment2.yaml --device cuda:0
+~~~
+
 程序启动时会输出 GPU 型号、显存容量、数据拆分和设备信息。训练期间会定期打印当前 seed、epoch/batch、loss、accuracy、学习率、吞吐速度、显存占用和预计剩余时间。
 
 **训练检查点每个 epoch 原子写入一次**，包括模型参数、优化器、学习率调度器、训练历史和随机数状态。正常完成后会保存最终模型；中断后再次运行相同命令，若最终模型尚未生成而 latest 检查点存在，则会自动从最近一个完整 epoch 恢复。正在执行但尚未完成的 epoch 会重新执行。
