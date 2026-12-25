@@ -161,7 +161,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
                 np.savez_compressed(score_cache, **scores_by_layer)
             for layer in target_layers:
                 if layer not in scores_by_layer:
-                    print(f"  skipping {method}/{layer}: method does not score this layer")
+                    print(f"  跳过 {method}/{layer}：该评分方法不适用于此层。", flush=True)
                     continue
                 scores = scores_by_layer[layer]
                 features = calibration[layer]
