@@ -33,6 +33,15 @@ def _torch_load(path: str):
         return torch.load(path, map_location="cpu")
 
 
+def _training_signature(config: dict) -> dict:
+    """只比较会改变模型训练轨迹的配置，忽略种子列表和日志/检查点频率。"""
+    ignored = {
+        "seeds", "resume_from_checkpoint",
+        "checkpoint_every_epochs", "log_every_steps",
+    }
+    return {key: value for key, value in config.items() if key not in ignored}
+
+
 def _rng_state() -> dict:
     return {
         "python": random.getstate(),
@@ -126,7 +135,7 @@ def train_model(model: AlexCifarNet, train_loader: DataLoader,
     start_epoch = 0
     if resume_state is not None:
         saved_config = resume_state.get("training_config", {})
-        if saved_config != training_config:
+        if _training_signature(saved_config) != _training_signature(training_config):
             raise RuntimeError(
                 "发现未完成的训练检查点，但训练配置与当前配置不一致。"
                 "为避免错误恢复，请恢复原配置，或设置 force_retrain=true 重新训练。"
@@ -348,6 +357,17 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
 
     if os.path.isfile(final_path) and not force_retrain:
         checkpoint = _torch_load(final_path)
+        saved_config = checkpoint.get("training_config")
+        if saved_config is None:
+            raise RuntimeError(
+                f"已有完整模型检查点缺少训练配置元数据：{final_path}。"
+                "为避免误用旧模型，请设置 force_retrain=true 重新训练。"
+            )
+        if _training_signature(saved_config) != _training_signature(training_config):
+            raise RuntimeError(
+                f"已有模型的训练配置与当前配置不一致：{final_path}。"
+                "如果需要按新配置（例如 100 epochs）训练，请设置 force_retrain=true。"
+            )
         model = build_model(num_classes=10)
         state = checkpoint.get("model_state", checkpoint)
         model.load_state_dict(state)
@@ -358,6 +378,7 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
             "checkpoint_file": final_path,
             "loaded_at": datetime.now().astimezone().isoformat(),
             "completed_epoch": checkpoint.get("completed_epoch"),
+            "training_config": saved_config,
         })
         _training_log(log_path, f"载入已有完整模型：{final_path}")
         return model.to(device)
