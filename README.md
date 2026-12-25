@@ -320,6 +320,7 @@ experiment2:
 | 配置字段 | 作用 |
 |---|---|
 | `experiment2.model_seeds` | 要进行剪枝的模型种子 |
+| `experiment2.resume_results` | 是否读取已有结果 CSV 并跳过已完成的剪枝组合 |
 | `experiment2.scoring_methods` | 剪枝评分算法 |
 | `experiment2.target_layers` | 要进行结构化剪枝的层 |
 | `experiment2.prune_ratios` | 剪枝比例列表 |
@@ -400,7 +401,7 @@ outputs/experiment2/run.log
 
 实验二的 pruning_results.csv 会在每个试验完成后立即刷新；重启时会读取已有结果并跳过已经完成的 seed/评分方法/层/剪枝率/策略组合。实验一会缓存已经完成的重要性评分和匹配激活，避免重复计算。
 
-run_status.json 中的 status 可能为 running、completed、failed 或 interrupted。训练状态为 interrupted 时，优先查看对应的 training_seed_<seed>_status.json 和最新检查点；若状态为 failed，查看 error_message 与训练日志定位异常。若修改了训练超参数而检查点配置不一致，程序会拒绝错误恢复；确认需要从头训练时，将对应实验的 force_retrain 设为 true。
+run_status.json 中的 status 可能为 running、completed、failed 或 interrupted。训练状态为 interrupted 时，优先查看对应的 training_seed_<seed>_status.json 和最新检查点；若状态为 failed，查看 error_message 与训练日志定位异常。若修改了训练超参数或数据拆分设置而检查点配置不一致，程序会拒绝错误恢复；确认需要替换旧模型时，将对应实验的 force_retrain 设为 true。若本次强制重训中途被打断，程序会保留并恢复本次配置对应的未完成检查点。训练成功完成后，请将 force_retrain 改回 false，后续运行即可复用完整模型；若完成后仍保持 true，再次启动会重新训练。
 
 ### 6.3 单独预训练模型
 
