@@ -71,7 +71,7 @@ def run_experiment2(config: dict, project_root: str):
     visualization_count = 0
     max_visualizations = int(exp_cfg.get("max_visualizations", 8))
     for seed in seeds:
-        print(f"[Experiment 2] seed={seed}: loading/training model")
+        print(f"[实验二] seed={seed}: loading/training model")
         model = load_or_train(
             seed, str(output_dir.parent), bundle["train_loader"], train_cfg,
             device, train_if_missing=bool(exp_cfg.get("train_if_missing", True)),
