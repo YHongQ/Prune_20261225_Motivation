@@ -1,0 +1,37 @@
+# Experiment 1: cross-model importance consistency.
+device: auto
+output_dir: ./outputs
+
+data:
+  root: ./data
+  download: true
+  split_seed: 20261225
+  train_samples: 45000
+  score_samples: 2500
+  match_samples: 2500
+  batch_size: 128
+  score_batch_size: 64
+  match_batch_size: 64
+  test_batch_size: 256
+  num_workers: 4
+  pin_memory: true
+
+training:
+  seeds: [11, 22, 33, 44, 55]
+  epochs: 50
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005
+  nesterov: false
+
+scoring:
+  methods: [taylor, hrank, group_fisher]
+  sample_sizes: [10, 50, 100, 250, 500]
+  main_sample_count: 500
+
+experiment1:
+  train_if_missing: true
+  force_retrain: false
+  match_max_samples: 500
+  spatial_pool: 4
+  top_fraction: 0.20
