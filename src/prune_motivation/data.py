@@ -40,7 +40,7 @@ def stratified_split(labels: Sequence[int], train_size: int, score_size: int,
         start = train_q[cls] + score_q[cls]
         groups["match"].extend(indices[start:start + match_q[cls]].tolist())
 
-    # Interleave classes so prefixes of calibration pools remain approximately balanced.
+    # 交错排列不同类别，使评分集和匹配集的任意前缀都尽量保持类别均衡。
     for key in groups:
         by_class = []
         for cls in range(num_classes):
