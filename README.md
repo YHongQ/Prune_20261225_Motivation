@@ -34,7 +34,7 @@ Windows 环境激活虚拟环境的命令：
 .venv\\Scripts\\activate
 ```
 
-首次启动时，程序会根据 YAML 中的 `data.root` 配置，通过 torchvision 下载 CIFAR-10。数据集、模型权重、实验结果均不会提交到 Git。
+当前服务器配置默认 data.download: false，会直接读取 YAML 中指定的本地 CIFAR-10 数据目录，不会重复下载。请确保 data.root/cifar-10-batches-py/ 下已有 CIFAR-10 解压文件。数据集、模型权重、实验结果均不会提交到 Git。
 
 ## 2. 模型和数据集
 
@@ -59,8 +59,8 @@ Windows 环境激活虚拟环境的命令：
 | 子集 | 默认图片数 | 用途 |
 |---|---:|---|
 | 模型训练集 | 45,000 | 训练多个独立模型 |
-| 评分校准集 | 2,500 | 估计剪枝重要性 |
-| 匹配/重构集 | 2,500 | 跨模型激活匹配、单模型激活重构 |
+| 评分校准集 | 500 | 估计剪枝重要性 |
+| 匹配/重构集 | 500 | 跨模型激活匹配、单模型激活重构 |
 | 官方测试集 | 10,000 | 最终准确率及损失评估 |
 
 三部分训练集子集由 `data.split_seed` 控制，且按类别分层抽样。评分集与匹配集互相独立，以减少评分和相似性匹配之间的数据选择泄漏。官方测试集只用于最终评估。
@@ -158,6 +158,8 @@ scoring:
 - `matching/`：模型对/网络层的相似度热图和评分散点图。
 - `plots/`：评分样本规模变化下的 Spearman 稳定性图。
 - `run_config.json`：本次运行的配置快照。
+- `run_status.json` 和 `run.log`：实验实时进度与异常审查文件。
+- `matching/activations_seed_*.npz`：跨模型匹配所需的缓存激活，可供重启后复用。
 
 ---
 
@@ -283,7 +285,7 @@ experiment2:
 
 | 配置字段 | 作用 |
 |---|---|
-| `device` | 运行设备，支持 `auto`、`cpu`、`cuda`、`cuda:0` 等 |
+| `device` | GPU 设备，只支持 CUDA，例如 `cuda:1` 或 `cuda:0`；不可用时会直接报错，不会回退 CPU |
 | `output_dir` | 实验结果根目录 |
 | `data.root` | CIFAR-10 数据集缓存目录 |
 | `data.download` | 数据不存在时是否允许下载 |
@@ -339,7 +341,7 @@ experiment2:
 
 ### 6.1 先运行快速配置
 
-快速配置用于检查模型、评分、通道维度修改和结果文件流程。它们仍会在首次运行时下载官方 CIFAR-10 数据，但只训练较少样本和较少轮数，**不能用于正式实验结论**。
+快速配置用于检查模型、评分、通道维度修改和结果文件流程。它们读取 data.root 指向的本地 CIFAR-10，不会下载数据；仍强制使用 CUDA，只训练较少样本和较少轮数，**不能用于正式实验结论**。
 
 ```bash
 python scripts/run_experiment1.py --config configs/quick_experiment1.yaml
@@ -356,6 +358,49 @@ python scripts/run_experiment2.py --config configs/experiment2.yaml
 ```
 
 实验一默认训练 5 个模型，并对模型两两组合进行分析；实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
+
+
+
+### 6.4 GPU 选择、运行状态与断点续训
+
+正式配置默认使用 cuda:1，如需改用第一张卡，只需将 YAML 顶层的 device 改成：
+
+~~~yaml
+device: cuda:0
+~~~
+
+也可以在预训练脚本中指定：
+
+~~~bash
+python scripts/train_models.py --config configs/experiment1.yaml --device cuda:0
+~~~
+
+程序启动时会输出 GPU 型号、显存容量、数据拆分和设备信息。训练期间会定期打印当前 seed、epoch/batch、loss、accuracy、学习率、吞吐速度、显存占用和预计剩余时间。
+
+**训练检查点每个 epoch 原子写入一次**，包括模型参数、优化器、学习率调度器、训练历史和随机数状态。正常完成后会保存最终模型；中断后再次运行相同命令，若最终模型尚未生成而 latest 检查点存在，则会自动从最近一个完整 epoch 恢复。正在执行但尚未完成的 epoch 会重新执行。
+
+检查点与审查文件位于 outputs/checkpoints/：
+
+~~~text
+outputs/checkpoints/
+├── alexcifarnet_seed_11.pt                 # 完整训练模型
+├── alexcifarnet_seed_11_latest.pt          # 最近一次 epoch 检查点（含优化器状态）
+├── training_seed_11_status.json           # 当前状态、epoch、指标、GPU 信息
+└── training_seed_11.log                   # 逐步训练日志
+~~~
+
+实验级状态与日志分别写入：
+
+~~~text
+outputs/experiment1/run_status.json
+outputs/experiment1/run.log
+outputs/experiment2/run_status.json
+outputs/experiment2/run.log
+~~~
+
+实验二的 pruning_results.csv 会在每个试验完成后立即刷新；重启时会读取已有结果并跳过已经完成的 seed/评分方法/层/剪枝率/策略组合。实验一会缓存已经完成的重要性评分和匹配激活，避免重复计算。
+
+run_status.json 中的 status 可能为 running、completed、failed 或 interrupted。训练状态为 interrupted 时，优先查看对应的 training_seed_<seed>_status.json 和最新检查点；若状态为 failed，查看 error_message 与训练日志定位异常。若修改了训练超参数而检查点配置不一致，程序会拒绝错误恢复；确认需要从头训练时，将对应实验的 force_retrain 设为 true。
 
 ### 6.3 单独预训练模型
 
@@ -408,7 +453,9 @@ outputs/
 outputs/
 └── experiment2/
     ├── baseline_seed_*.json
-    ├── pruning_results.csv
+    ├── pruning_results.csv       # 每完成一组剪枝试验即刷新
+    ├── run_status.json
+    ├── run.log
     ├── run_config.json
     ├── metadata/
     ├── plots/
@@ -454,6 +501,7 @@ pytest -q
 - 激活重构合并及评分加权合并的前向检查。
 - Taylor、Group Fisher 评分向量维度。
 - HRank 卷积层评分输出。
+- GPU 选择策略与实验运行状态文件写入。
 
 GitHub Actions 会在向 `main` 推送或提交 Pull Request 时自动运行 CPU 冒烟测试。测试通过与否请以仓库 Actions 页面中的实际运行状态为准。
 
