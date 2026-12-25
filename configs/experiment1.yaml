@@ -1,14 +1,16 @@
-# Experiment 1: cross-model importance consistency.
-device: auto
+# 实验一：跨模型剪枝重要性一致性分析
+# 默认使用第二张 GPU；若 cuda:1 负载较高，可改成 cuda:0。
+device: cuda:1
 output_dir: ./outputs
 
 data:
-  root: ./data
-  download: true
+  # 服务器上已下载好的 CIFAR-10 数据目录（目录内应包含 cifar-10-batches-py）。
+  root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
+  download: false
   split_seed: 20261225
   train_samples: 45000
-  score_samples: 2500
-  match_samples: 2500
+  score_samples: 500
+  match_samples: 500
   batch_size: 128
   score_batch_size: 64
   match_batch_size: 64
@@ -18,11 +20,14 @@ data:
 
 training:
   seeds: [11, 22, 33, 44, 55]
-  epochs: 50
+  epochs: 100
   lr: 0.01
   momentum: 0.9
   weight_decay: 0.0005
   nesterov: false
+  resume_from_checkpoint: true
+  checkpoint_every_epochs: 1
+  log_every_steps: 50
 
 scoring:
   methods: [taylor, hrank, group_fisher]
