@@ -81,6 +81,7 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
         monitor.log(f"seed={seed} 模型已就绪，开始测试集基线评估。")
         base = evaluate(model, bundle["test_loader"], device)
         base_metrics.append({"seed": seed, **base})
+        write_csv(str(output_dir / "baseline_metrics.csv"), base_metrics)
         save_json(str(output_dir / f"baseline_seed_{seed}.json"), base)
 
         for sample_count in sample_sizes:
@@ -183,6 +184,7 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
                             str(layer_dir / f"{method}_importance_scatter.png"),
                             f"{layer} {method}: matched importance",
                         )
+            write_csv(str(output_dir / "pair_metrics.csv"), pair_rows)
             pair_index += 1
 
     write_csv(str(output_dir / "pair_metrics.csv"), pair_rows)
