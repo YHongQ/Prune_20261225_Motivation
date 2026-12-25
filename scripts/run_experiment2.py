@@ -11,7 +11,7 @@ from prune_motivation.experiment2 import run_experiment2
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run experiment 2: structured pruning vs. merging.")
+    parser = argparse.ArgumentParser(description="运行实验二：结构化剪枝与冗余分支合并对比。")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "configs" / "experiment2.yaml"))
     parser.add_argument("--device", choices=["cuda:0", "cuda:1"], default=None, help="覆盖 YAML 中的 GPU 设备设置。")
     args = parser.parse_args()
