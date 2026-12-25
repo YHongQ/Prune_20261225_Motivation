@@ -297,7 +297,7 @@ def train_model(model: AlexCifarNet, train_loader: DataLoader,
     except Exception as exc:
         status.update({
             "status": "failed",
-            "last_completed_epoch": start_epoch + len(history) - (len(resume_state.get("training_history", [])) if resume_state else 0),
+            "last_completed_epoch": int(status.get("last_completed_epoch", start_epoch)),
             "failed_at": datetime.now().astimezone().isoformat(),
             "error_type": type(exc).__name__,
             "error_message": str(exc),
