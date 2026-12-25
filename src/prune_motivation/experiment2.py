@@ -191,9 +191,32 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
                             tune_cfg = dict(train_cfg)
                             tune_cfg["epochs"] = finetune_epochs
                             tune_cfg["lr"] = float(exp_cfg.get("finetune_lr", 0.001))
+                            finetune_seed = seed + int(ratio * 10000) + len(rows)
+                            finetune_stem = (
+                                f"finetune_seed{seed}_{method}_{layer}_p{int(ratio * 100)}_{strategy}"
+                            )
+                            checkpoint_dir = ensure_dir(str(output_dir / "checkpoints"))
+                            finetune_checkpoint = checkpoint_dir / f"{finetune_stem}_latest.pt"
+                            finetune_status = checkpoint_dir / f"{finetune_stem}_status.json"
+                            finetune_log = checkpoint_dir / f"{finetune_stem}.log"
+                            resume_finetune = None
+                            if finetune_checkpoint.is_file():
+                                try:
+                                    resume_finetune = torch.load(
+                                        finetune_checkpoint, map_location="cpu", weights_only=False
+                                    )
+                                except TypeError:
+                                    resume_finetune = torch.load(
+                                        finetune_checkpoint, map_location="cpu"
+                                    )
+                                monitor.log(f"恢复微调检查点：{finetune_checkpoint.name}")
                             train_model(
                                 pruned, bundle["train_loader"], tune_cfg, device,
-                                seed + int(ratio * 10000) + len(rows),
+                                finetune_seed,
+                                resume_state=resume_finetune,
+                                checkpoint_file=str(finetune_checkpoint),
+                                status_file=str(finetune_status),
+                                log_file=str(finetune_log),
                             )
                         result_after = evaluate(pruned, bundle["test_loader"], device)
                         params = count_parameters(pruned)
