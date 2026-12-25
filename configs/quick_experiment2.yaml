@@ -1,9 +1,9 @@
-# Small configuration for checking the full Experiment 2 pipeline.
-device: cpu
+# 小规模 GPU 流水线检查配置；仍要求 CUDA，不会回退到 CPU。
+device: cuda:1
 output_dir: ./outputs_quick
 data:
-  root: ./data
-  download: true
+  root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
+  download: false
   split_seed: 101
   train_samples: 1000
   score_samples: 100
@@ -12,14 +12,17 @@ data:
   score_batch_size: 16
   match_batch_size: 16
   test_batch_size: 128
-  num_workers: 0
-  pin_memory: false
+  num_workers: 2
+  pin_memory: true
 training:
   seeds: [1]
   epochs: 1
   lr: 0.01
   momentum: 0.9
   weight_decay: 0.0005
+  resume_from_checkpoint: true
+  checkpoint_every_epochs: 1
+  log_every_steps: 10
 scoring:
   methods: [taylor]
 experiment2:
