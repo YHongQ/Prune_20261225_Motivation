@@ -1,10 +1,12 @@
 import numpy as np
+import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from prune_motivation.merging import structurally_prune
 from prune_motivation.model import AlexCifarNet, SUPPORTED_LAYERS, count_parameters
 from prune_motivation.scoring import estimate_importance
+from prune_motivation.utils import RunMonitor, resolve_device
 
 
 def test_original_model_forward():
@@ -85,3 +87,38 @@ def test_hrank_conv_only():
     assert result["conv1"].shape == (64,)
     assert result["conv2"].shape == (64,)
     assert "fc1" not in result
+
+
+
+def test_gpu_device_policy_rejects_cpu_and_checks_index(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "set_device", lambda _index: None)
+
+    assert str(resolve_device("cuda:1")) == "cuda:1"
+    assert str(resolve_device("cuda:0")) == "cuda:0"
+    with pytest.raises(ValueError):
+        resolve_device("cpu")
+    with pytest.raises(RuntimeError):
+        resolve_device("cuda:2")
+
+
+def test_gpu_device_policy_fails_when_cuda_is_unavailable(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="要求使用 NVIDIA GPU"):
+        resolve_device("cuda:1")
+
+
+def test_run_monitor_persists_status_and_log(tmp_path):
+    monitor = RunMonitor(str(tmp_path), "unit-test")
+    monitor.start(device="cuda:1")
+    monitor.update(stage="training", epoch=3)
+    monitor.log("checkpoint saved")
+    monitor.complete(result_dir="outputs")
+
+    import json
+    status = json.loads((tmp_path / "run_status.json").read_text(encoding="utf-8"))
+    log = (tmp_path / "run.log").read_text(encoding="utf-8")
+    assert status["status"] == "completed"
+    assert status["device"] == "cuda:1"
+    assert "checkpoint saved" in log
