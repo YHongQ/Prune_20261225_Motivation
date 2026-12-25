@@ -21,6 +21,7 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     data_cfg = dict(config.get("data", {}))
+    training_cfg = dict(config.get("training", {}))
     data_root = Path(data_cfg.get("root", "./data")).expanduser()
     if not data_root.is_absolute():
         data_root = PROJECT_ROOT / data_root
@@ -29,7 +30,6 @@ def main():
         key: data_cfg.get(key)
         for key in ("root", "split_seed", "train_samples", "batch_size", "num_workers")
     }
-    training_cfg = dict(config.get("training", {}))
     seeds = ([int(x.strip()) for x in args.seeds.split(",") if x.strip()]
              if args.seeds else [int(x) for x in training_cfg.get("seeds", [11])])
     output_dir = Path(config.get("output_dir", "./outputs")).expanduser()
