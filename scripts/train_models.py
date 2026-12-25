@@ -13,7 +13,7 @@ from prune_motivation.utils import device_summary, resolve_device
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Pre-train one or more AlexCifarNet seeds.")
+    parser = argparse.ArgumentParser(description="预训练一个或多个随机种子的 AlexCifarNet 模型。")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "configs" / "experiment1.yaml"))
     parser.add_argument("--seeds", default=None, help="Comma-separated seed list; defaults to training.seeds.")
     parser.add_argument("--device", choices=["cuda:0", "cuda:1"], default=None, help="指定训练 GPU，默认读取 YAML（通常为 cuda:1）。")
