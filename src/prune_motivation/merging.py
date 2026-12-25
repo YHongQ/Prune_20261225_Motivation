@@ -54,7 +54,7 @@ def _fit_reconstruction(features: np.ndarray, donor: int, candidates: List[int],
 
 def _build_merge_plan(features: np.ndarray, remove: List[int], survivors: List[int],
                       strategy: str, top_k: int, ridge: float, seed: int):
-    """Return donor -> [(survivor_index, coefficient)] and fit diagnostics."""
+    """返回 donor -> [(保留分支索引, 系数)] 的映射，以及拟合诊断信息。"""
     if strategy == "direct_prune":
         return {}, {}
     if not survivors:
@@ -142,13 +142,11 @@ def structurally_prune(model: AlexCifarNet, layer_name: str,
                        strategy: str, calibration_features: np.ndarray,
                        top_k: int = 3, ridge: float = 1e-3,
                        seed: int = 0) -> tuple:
-    """Physically remove output channels/neurons and update consumer dimensions.
+    """实际删除输出通道/神经元，并同步调整后继模块的输入维度。
 
-    activation_reconstruction approximates a removed activation with a ridge
-    regression over similar surviving activations, then transfers its consumer
-    weights using the fitted coefficients. parameter_weighted averages the
-    producer filter/neuron parameters using importance scores and accumulates
-    the donor consumer weights into the most similar recipient.
+    activation_reconstruction 使用相似保留分支的激活进行岭回归，近似重构待删除分支，
+    再依据拟合系数将其后继权重转移到保留分支。parameter_weighted 根据重要性分数
+    对生产端滤波器/神经元参数加权平均，并将 donor 的后继权重累加到最相似的接收分支。
     """
     if layer_name not in SUPPORTED_LAYERS:
         raise ValueError(f"Unsupported layer {layer_name!r}.")
