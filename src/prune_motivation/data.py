@@ -1,4 +1,4 @@
-from collections import defaultdict
+from pathlib import Path
 from typing import Dict, List, Sequence
 
 import numpy as np
@@ -68,8 +68,25 @@ def _loader(dataset, indices, batch_size: int, shuffle: bool,
 
 
 def build_cifar10_bundle(config: dict, split_seed: int = 2026) -> dict:
-    root = config.get("root", "./data")
-    download = bool(config.get("download", True))
+    root = Path(config.get("root", "./data")).expanduser()
+    download = bool(config.get("download", False))
+    if not download:
+        dataset_dir = root / "cifar-10-batches-py"
+        required_files = [
+            "data_batch_1", "data_batch_2", "data_batch_3",
+            "data_batch_4", "data_batch_5", "test_batch", "batches.meta",
+        ]
+        missing = [name for name in required_files if not (dataset_dir / name).is_file()]
+        if missing:
+            raise FileNotFoundError(
+                f"未在 {dataset_dir} 找到完整的 CIFAR-10 文件：{missing}。"
+                "当前配置 download=false，不会自动联网下载。请确认 data.root 指向 CIFAR-10 数据目录。"
+            )
+    print(
+        f"[数据集] CIFAR-10 root={root.resolve()} | download={download} "
+        "| split_seed={split_seed}",
+        flush=True,
+    )
     train_transform = transforms.Compose([
         transforms.RandomHorizontalFlip(),
         transforms.RandomCrop(32, padding=4),
@@ -80,11 +97,11 @@ def build_cifar10_bundle(config: dict, split_seed: int = 2026) -> dict:
         transforms.ToTensor(),
         transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
     ])
-    train_aug = datasets.CIFAR10(root=root, train=True, download=download,
+    train_aug = datasets.CIFAR10(root=str(root), train=True, download=download,
                                  transform=train_transform)
     train_eval = datasets.CIFAR10(root=root, train=True, download=download,
                                   transform=eval_transform)
-    test_set = datasets.CIFAR10(root=root, train=False, download=download,
+    test_set = datasets.CIFAR10(root=str(root), train=False, download=download,
                                 transform=eval_transform)
     train_samples = int(config.get("train_samples", 45000))
     score_samples = int(config.get("score_samples", 2500))
@@ -95,7 +112,13 @@ def build_cifar10_bundle(config: dict, split_seed: int = 2026) -> dict:
     )
     batch_size = int(config.get("batch_size", 128))
     num_workers = int(config.get("num_workers", 4))
-    pin_memory = bool(config.get("pin_memory", torch.cuda.is_available()))
+    pin_memory = bool(config.get("pin_memory", True))
+    print(
+        f"[数据拆分] train={len(indices['train'])} | score={len(indices['score'])} "
+        f"| match={len(indices['match'])} | test={len(test_set)} "
+        f"| batch_size={batch_size} | workers={num_workers} | pin_memory={pin_memory}",
+        flush=True,
+    )
     return {
         "train_loader": _loader(train_aug, indices["train"], batch_size, True,
                                 num_workers, pin_memory),
