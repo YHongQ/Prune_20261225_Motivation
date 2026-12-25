@@ -12,11 +12,11 @@ VALID_METHODS = ("taylor", "hrank", "group_fisher")
 
 def estimate_importance(model, loader, method: str, device: torch.device,
                         max_samples: Optional[int] = None) -> Dict[str, np.ndarray]:
-    """Estimate per-filter/per-neuron importance on a small calibration subset.
+    """在较小的校准子集上估计每个卷积滤波器/全连接神经元的重要性。
 
-    Taylor uses mean |dL/dm_c| and Group Fisher uses mean (dL/dm_c)^2.
-    For a multiplicative channel gate m_c, dL/dm_c = sum(a_c * dL/da_c).
-    HRank averages the matrix rank of each convolutional feature map.
+    Taylor 使用 |dL/dm_c| 的样本均值，Group Fisher 使用 (dL/dm_c)^2 的样本均值。
+    对乘性通道门控变量 m_c，有 dL/dm_c = sum(a_c * dL/da_c)。
+    HRank 对每个卷积特征图计算矩阵秩并取样本均值。
     """
     method = method.lower()
     if method not in VALID_METHODS:
@@ -63,7 +63,7 @@ def _estimate_gate_scores(model, loader, method, device, max_samples):
                     if product.ndim == 4:
                         gate_gradient = product.flatten(start_dim=2).sum(dim=2)
                     else:
-                        # One independent gate per FC neuron.
+                        # 全连接层的每个神经元对应一个独立门控变量。
                         gate_gradient = product.reshape(product.size(0), -1)
                     gate_gradient = gate_gradient.reshape(-1).detach()
                     values = gate_gradient.abs() if method == "taylor" else gate_gradient.square()
@@ -96,7 +96,7 @@ def _estimate_hrank(model, loader, device, max_samples):
                 _ = model(images[index:index + 1].to(device))
                 for name in ("conv1", "conv2"):
                     feature = captures[name].squeeze(0).float()
-                    # feature: [channels, height, width]; matrix_rank is batched over channels.
+                    # feature 的形状为 [通道数, 高度, 宽度]；矩阵秩按通道批量计算。
                     ranks = torch.linalg.matrix_rank(feature)
                     if name not in sums:
                         sums[name] = torch.zeros_like(ranks, dtype=torch.float64, device="cpu")
