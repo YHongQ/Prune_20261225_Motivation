@@ -1,3 +1,3 @@
-"""Experiments on cross-model pruning importance and intra-model redundancy merging."""
+"""跨模型剪枝重要性一致性与模型内冗余分支合并实验。"""
 
 __version__ = "0.1.0"
