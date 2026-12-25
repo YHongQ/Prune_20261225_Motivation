@@ -14,11 +14,10 @@ from .model import PROBE_MODULES
 def extract_activation_vectors(model, loader, device: torch.device,
                                max_samples: int = None,
                                spatial_pool: int = 4) -> Dict[str, np.ndarray]:
-    """Collect each branch as [channels, observations] vectors.
+    """提取各分支激活，并整理为 [通道数, 观测数] 的特征矩阵。
 
-    Conv maps are adaptively pooled to spatial_pool x spatial_pool before
-    flattening; this bounds memory and makes matching less sensitive to
-    small spatial shifts. FC activations concatenate samples.
+    卷积特征图先自适应池化到 spatial_pool × spatial_pool，再展平，
+    以控制特征维度并降低轻微空间位移对匹配结果的影响。FC 激活按样本拼接。
     """
     model.eval()
     modules = dict(model.named_modules())
