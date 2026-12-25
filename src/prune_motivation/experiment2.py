@@ -57,6 +57,7 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
     }
     output_dir = output_dir / "experiment2"
     ensure_dir(str(output_dir))
+    save_json(str(output_dir / "run_config.json"), config)
     device = resolve_device(config.get("device", "cuda:1"))
     monitor.log("运行设备已确认", **device_summary(device))
     monitor.update(stage="loading_dataset", data_root=data_cfg["root"])
@@ -94,7 +95,10 @@ def _run_experiment2(config: dict, project_root: str, monitor: RunMonitor):
 
     monitor.log("数据集加载完成，准备剪枝/合并对比。")
     results_csv = output_dir / "pruning_results.csv"
-    rows = _read_previous_results(results_csv) if (bool(exp_cfg.get("resume_results", True)) and not bool(exp_cfg.get("force_retrain", False))) else []
+    resume_previous = bool(exp_cfg.get("resume_results", True)) and not bool(exp_cfg.get("force_retrain", False))
+    if not resume_previous and results_csv.exists():
+        results_csv.unlink()
+    rows = _read_previous_results(results_csv) if resume_previous else []
     completed_keys = {
         _trial_key(row) for row in rows
     }
