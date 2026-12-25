@@ -1,16 +1,15 @@
-# Experiment 2: direct structured pruning vs. redundancy-aware merging.
-# This experiment can run independently. If its checkpoint is absent,
-# the configured seed model is trained automatically.
-device: auto
+# 实验二：直接结构化剪枝与冗余分支合并对比
+# 默认使用 cuda:1；需要换卡时可直接改为 cuda:0。
+device: cuda:1
 output_dir: ./outputs
 
 data:
-  root: ./data
-  download: true
+  root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
+  download: false
   split_seed: 20261225
   train_samples: 45000
-  score_samples: 2500
-  match_samples: 2500
+  score_samples: 500
+  match_samples: 500
   batch_size: 128
   score_batch_size: 64
   match_batch_size: 64
@@ -20,11 +19,14 @@ data:
 
 training:
   seeds: [11]
-  epochs: 50
+  epochs: 100
   lr: 0.01
   momentum: 0.9
   weight_decay: 0.0005
   nesterov: false
+  resume_from_checkpoint: true
+  checkpoint_every_epochs: 1
+  log_every_steps: 50
 
 scoring:
   methods: [taylor, hrank, group_fisher]
