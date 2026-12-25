@@ -96,7 +96,7 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
                 monitor.log(f"重要性评分：seed={seed}, method={method}, samples={sample_count}")
                 score_path = output_dir / "scores" / f"seed_{seed}_{method}_n{sample_count}.npz"
                 score_path.parent.mkdir(parents=True, exist_ok=True)
-                if score_path.is_file():
+                if score_path.is_file() and not bool(exp_cfg.get("force_retrain", False)):
                     with np.load(score_path) as cached:
                         scores = {name: cached[name].copy() for name in cached.files}
                     monitor.log(f"发现已有评分文件，跳过重复计算：{score_path.name}")
@@ -119,9 +119,9 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
         )
         monitor.update(stage="activation_extraction", seed=seed, match_samples=match_count)
         monitor.log(f"提取 seed={seed} 的匹配集激活，样本数={match_count}")
-        feature_path = output_dir / "matching" / f"activations_seed_{seed}.npz"
+        feature_path = output_dir / "matching" / f"activations_seed_{seed}_n{match_count}_pool{int(exp_cfg.get('spatial_pool', 4))}.npz"
         feature_path.parent.mkdir(parents=True, exist_ok=True)
-        if feature_path.is_file():
+        if feature_path.is_file() and not bool(exp_cfg.get("force_retrain", False)):
             with np.load(feature_path) as cached:
                 feature_cache[seed] = {name: cached[name].copy() for name in cached.files}
             monitor.log(f"发现已有激活特征文件，跳过重复提取：{feature_path.name}")
