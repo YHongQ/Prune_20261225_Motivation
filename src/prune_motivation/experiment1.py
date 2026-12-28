@@ -4,7 +4,8 @@
   1. 按随机种子独立初始化并训练模型（复用已有检查点）。
   2. 按类别抽取可视化样本，保存原始样本图片与张量。
   3. 训练完成后对每层计算剪枝重要性评分（只评分，不剪枝），每种算法各执行一次排序。
-  4. 每个独立训练模型针对每种评分算法输出一张排序通道特征图（标注原通道编号与得分）。
+  4. 每个样本单独前向一次，针对每个 (独立模型, 评分算法) 输出一张该样本的排序通道特征图
+     （标注原通道编号与得分），不混合不同样本的特征。
   5. 保存每个 (种子, 评分算法) 的剪枝掩码（排序、排名、得分、保留掩码）与最终模型，
      供 scripts/compute_similarity.py 单独计算排序前/排序后的余弦相似度。
 """
@@ -15,14 +16,13 @@ import numpy as np
 import torch
 from PIL import Image
 
+from .channel_atlas import draw_per_sample_atlases
 from .data import build_cifar10_bundle, subset_loader
 from .model import SUPPORTED_LAYERS, build_configured_model
-from .plotting import plot_multi_layer_channel_atlas
 from .rank_alignment import rank_channels_descending
 from .scoring import VALID_METHODS, estimate_importance
 from .train import evaluate, load_or_train
 from .utils import RunMonitor, device_summary, ensure_dir, resolve_device, save_json, write_csv
-from .visualization import capture_probe_feature_batch
 
 
 def run_experiment1(config: dict, project_root: str):
@@ -229,10 +229,6 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
         num_workers=int(data_cfg.get("num_workers", 0)),
         pin_memory=device.type == "cuda" and bool(data_cfg.get("pin_memory", True)),
     )
-    # 按类别选出的样本组成可视化批次（与保存的 samples.pt 张量完全一致）。
-    vis_dataset = bundle["score_dataset"]
-    vis_images = torch.stack([vis_dataset[index][0] for index in sample_indices], dim=0)
-
     base_metrics = []
     ranking_rows = []
     total_seeds = len(seeds)
@@ -271,16 +267,6 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
                 np.savez_compressed(score_path, **scores)
             scores_by_method[method] = scores
 
-        monitor.update(stage="activation_extraction", seed=seed,
-                       visualization_samples=len(sample_indices))
-        activation_by_layer = {}
-        with torch.no_grad():
-            model.eval()
-            for layer in layers:
-                activation_by_layer[layer] = capture_probe_feature_batch(
-                    model, vis_images, layer, device
-                ).cpu()
-
         masks_by_method = _build_masks(scores_by_method, keep_ratio)
         for method in methods:
             masks = masks_by_method[method]
@@ -289,24 +275,11 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
             )
             monitor.log(f"已保存剪枝掩码与最终模型：{mask_path.name}, {model_path.name}",
                         method=method, seed=seed)
-
-            layer_specs = []
             for layer in layers:
                 if layer not in scores_by_method[method]:
                     continue
                 order = masks[f"{layer}_order"]
                 scores = scores_by_method[method][layer]
-                activation = activation_by_layer[layer]
-                if activation.ndim == 4:
-                    # 卷积层：按类别样本平均后的通道特征图。
-                    features = activation.mean(dim=0).numpy()
-                else:
-                    # FC 层：每个神经元在各类别样本上的激活序列。
-                    features = activation.numpy().T
-                layer_specs.append({
-                    "layer": layer, "features": features, "order": order,
-                    "scores": scores, "channels_per_row": channels_per_row,
-                })
                 for rank, channel_id in enumerate(order):
                     ranking_rows.append({
                         "seed": seed, "layer": layer, "method": method,
@@ -314,15 +287,18 @@ def _run_experiment1(config: dict, project_root: str, monitor: RunMonitor):
                         "score": float(scores[int(channel_id)]),
                         "keep": bool(masks[f"{layer}_keep_mask"][int(channel_id)]),
                     })
-            plot_multi_layer_channel_atlas(
-                layer_specs,
-                str(vis_dir / "sorted_channels" / f"seed_{seed}_{method}.png"),
-                title=f"seed {seed} | {method} | 按剪枝评分降序（r0=最高分）"
-                      f" | 类别={sample_classes} | keep_ratio={keep_ratio:g}",
-            )
         write_csv(str(output_dir / "score_rankings.csv"), ranking_rows)
         del model
 
+    # 逐个样本前向并出图：每个样本单独计算通道特征，不混合其他样本。
+    monitor.update(stage="per_sample_channel_atlas",
+                   samples=len(sample_indices), seeds=len(seeds), methods=len(methods))
+    atlas_paths = draw_per_sample_atlases(
+        exp_dir=str(output_dir), config=config,
+        layers=layers, channels_per_row=channels_per_row, device=str(device),
+    )
+    monitor.log(f"逐样本通道特征图已绘制 {len(atlas_paths)} 张；"
+                f"目录：{output_dir / 'visualization' / 'sorted_channels_per_sample'}")
     monitor.log(f"实验一完成（未计算相似度；请用 scripts/compute_similarity.py 单独计算）。"
                 f"结果目录：{output_dir}")
     return str(output_dir)

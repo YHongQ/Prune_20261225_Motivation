@@ -110,14 +110,15 @@ visualization:
 
 ### 4.3 重要性评分算法
 
-评分在训练完成后计算，输出每层每个通道/神经元的得分，不删减网络结构：`Taylor`、`HRank`（仅卷积层）、`Group Fisher`，定义与第 4.3 节原公式相同。每个独立模型依次执行三种算法，因此 4 个模型共产生 12 组评分、12 张排序图、12 份掩码与最终模型。
+评分在训练完成后计算，输出每层每个通道/神经元的得分，不删减网络结构：`Taylor`、`HRank`（仅卷积层）、`Group Fisher`，定义与第 4.3 节原公式相同。每个独立模型依次执行三种算法，因此 4 个模型共产生 12 组评分、12 份掩码与最终模型；每个样本单独前向出图，N 个样本共产生 `N × 12` 张排序通道特征图。
 
 ### 4.4 独立评分排序与通道特征图
 
 对某模型某算法某层，按评分从高到低排列原始通道编号得到 `order[k]`（同分按原编号升序）。绘图内容：
 
-- 每个（种子，评分算法）输出一张 `visualization/sorted_channels/seed_{seed}_{method}.png`，涵盖所有层；每格标注 `r{排名} #{原通道编号}` 与 `score={得分}`。
-- 卷积层显示所选类别样本平均后的通道特征图，FC 层显示神经元在所选类别样本上的激活序列，层内统一色彩范围。
+- **每个样本单独前向一次**，按 `visualization/sorted_channels_per_sample/sample{位置}_class{类别}_idx{全局编号}_seed_{seed}_{method}.png` 输出该样本、该模型、该算法的排序通道特征图（N 个样本 × S 个种子 × M 种算法共 N·S·M 张），涵盖所有层；每格标注 `r{排名} #{原通道编号}` 与 `score={得分}`。
+- 卷积层显示该样本的 `[C, H, W]` 通道特征图，FC 层显示该样本各神经元激活值，层内统一色彩范围；不对多样本做平均或混合。
+- 对已保存的模型/掩码/样本缓存，可用 `scripts/redraw_channel_atlases.py --output-dir <输出根目录>` 直接重绘，无需重新训练或重新评分。
 
 ### 4.5 剪枝掩码与最终模型留存
 
@@ -146,7 +147,7 @@ python scripts/compute_similarity.py --method taylor --seed-a 11 --seed-b 22
 
 目录：`outputs/experiment1/`
 
-- `visualization/sorted_channels/seed_{seed}_{method}.png`：每模型每算法一张排序通道特征图。
+- `visualization/sorted_channels_per_sample/*.png`：每样本、每模型、每算法一张排序通道特征图。
 - `visualization/samples/`：原始样本 PNG、`samples.json`、`samples.pt`。
 - `masks/seed_{seed}_{method}.npz`、`models/seed_{seed}_{method}.pt`：剪枝掩码与最终模型。
 - `scores/seed_{seed}_{method}.npz`、`score_rankings.csv`：评分与排名。

@@ -81,7 +81,7 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 
 默认使用随机种子 11、22、33、44 独立初始化并训练 AlexCifarNet，网络结构、训练数据拆分和训练超参数保持一致；检查点保存在 `outputs/checkpoints/`，不存在时若 `training.train_if_missing=true` 会自动训练，`training.force_retrain=true` 则覆盖重训。
 
-训练完成后**不剪枝、也不计算相似度**：对每层计算剪枝重要性评分，按评分从高到低独立排序全部通道，每个模型针对每种评分算法输出一张排序通道特征图，并保存剪枝掩码与最终模型。
+训练完成后**不剪枝、也不计算相似度**：对每层计算剪枝重要性评分，按评分从高到低独立排序全部通道；**每个样本单独前向一次**，为每个（样本，模型，评分算法）输出一张排序通道特征图，并保存剪枝掩码与最终模型。
 
 ### 3.2 评分算法
 
@@ -103,7 +103,13 @@ HRank 的空间矩阵秩定义面向卷积特征图，因此不扩展到全连�
 
 对每个模型、每种评分算法、每层，按剪枝评分从高到低独立排序全部通道（同分按原通道编号升序）：
 
-1. `visualization/sorted_channels/seed_{seed}_{method}.png`：一张图涵盖所有层，每个格子是该通道的特征图（卷积层取所选类别样本的平均特征图，FC 层展示各样本上的激活序列），统一层内色彩范围，并标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。
+1. `visualization/sorted_channels_per_sample/sample{编号}_class{类别}_idx{全局编号}_seed_{seed}_{method}.png`：**每个样本单独前向一次**、单独出图，不使用多样本平均或混合特征；一张图涵盖所有层，每个格子是该通道在该样本上的特征图（卷积层为该样本 `[C, H, W]` 特征图，FC 层为该样本神经元激活值），统一层内色彩范围，并标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。预设 N 个样本、S 个种子、M 种算法时共生成 `N × S × M` 张图。
+   若已有历史输出（模型、掩码与样本缓存）需要按此方式重绘，无需重跑实验一：
+```bash
+python scripts/redraw_channel_atlases.py --output-dir output1 --device cuda:1
+# 只画部分样本/种子：--sample-count 3 --seeds 11
+# 每个样本合并为一张图：--layout per_sample
+```
 2. `masks/seed_{seed}_{method}.npz`：每层保存 `*_order`（排名到原通道编号）、`*_ranks`、`*_scores`、`*_sorted_scores`、`*_keep_mask`（按 `pruning.keep_ratio` 得到的布尔保留掩码）。
 3. `models/seed_{seed}_{method}.pt`：保存该（种子，算法）对应的最终训练模型权重与模型/训练配置。
 4. `score_rankings.csv`：完整排名、原通道编号、得分与是否保留。
@@ -146,7 +152,7 @@ visualization:
 
 结果保存在 `outputs/experiment1/`：
 
-- `visualization/sorted_channels/seed_{seed}_{method}.png`：每个模型每种算法一张排序通道特征图。
+- `visualization/sorted_channels_per_sample/*.png`：每个样本、每个模型、每种算法一张排序通道特征图。
 - `visualization/samples/`：原始样本 PNG、`samples.json`、`samples.pt`。
 - `masks/seed_{seed}_{method}.npz`：剪枝掩码、排序、得分。
 - `models/seed_{seed}_{method}.pt`：最终模型权重与配置。
@@ -465,7 +471,7 @@ outputs/
 
 1. 先看 `baseline_metrics.csv`，确认独立训练的模型都完成了训练，基线准确率没有明显异常。
 2. 查看 `visualization/samples/`，确认按类别抽取的原始样本图片与编号。
-3. 查看 `visualization/sorted_channels/`，比较同一模型在不同剪枝评分算法下按评分排序的通道特征图、编号与得分。
+3. 查看 `visualization/sorted_channels_per_sample/`，逐样本比较同一模型在不同剪枝评分算法下按评分排序的通道特征图、编号与得分；历史输出可用 `scripts/redraw_channel_atlases.py` 直接重绘。
 4. 需要量化排序前后特征相似度时，运行 `python scripts/compute_similarity.py --method <算法> --seed-a <种子> --seed-b <种子>`。
 
 ### 7.2 实验二

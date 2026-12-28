@@ -6,6 +6,7 @@ venv/
 data/
 outputs/
 outputs_quick/
+output1/
 *.pt
 *.pth
 *.npz

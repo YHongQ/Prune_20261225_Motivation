@@ -1,8 +1,11 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from prune_motivation.channel_atlas import draw_per_sample_atlases
 from prune_motivation.experiment1 import _build_masks, _select_visualization_samples
 from prune_motivation.matching import cosine_similarity_matrix
 from prune_motivation.merging import structurally_prune
@@ -234,3 +237,37 @@ def test_multi_layer_channel_atlas_plot(tmp_path):
     path = tmp_path / "seed_11_taylor.png"
     plot_multi_layer_channel_atlas(specs, str(path), "seed 11 | taylor")
     assert path.is_file() and path.stat().st_size > 0
+
+
+def test_per_sample_atlas_redraw(tmp_path):
+    model = AlexCifarNet().eval()
+    exp_dir = tmp_path / "experiment1"
+    (exp_dir / "models").mkdir(parents=True)
+    (exp_dir / "masks").mkdir(parents=True)
+    (exp_dir / "visualization" / "samples").mkdir(parents=True)
+    scores = np.linspace(0.0, 1.0, 64)
+    order, ranks, _ = rank_channels_descending(scores)
+    for method in ("taylor", "hrank", "group_fisher"):
+        torch.save({
+            "model_state": model.state_dict(),
+            "seed": 11, "scoring_method": method,
+            "model_config": {"name": "alexcifarnet", "num_classes": 10},
+        }, str(exp_dir / "models" / f"seed_11_{method}.pt"))
+        np.savez_compressed(
+            str(exp_dir / "masks" / f"seed_11_{method}.npz"),
+            conv1_order=order, conv1_ranks=ranks, conv1_scores=scores,
+        )
+    torch.save({
+        "indices": torch.tensor([10, 20], dtype=torch.int64),
+        "classes": torch.tensor([0, 1], dtype=torch.int64),
+        "images_uint8": torch.zeros((2, 32, 32, 3), dtype=torch.uint8),
+        "tensors": torch.randn(2, 3, 32, 32),
+    }, str(exp_dir / "visualization" / "samples" / "samples.pt"))
+
+    paths = draw_per_sample_atlases(
+        exp_dir=str(exp_dir),
+        config={"visualization": {"channels_per_row": 8}, "device": "cpu"},
+        layers=["conv1"], dpi=60, device="cpu", workers=1,
+    )
+    assert len(paths) == 6  # 2 个样本 × 3 种评分算法
+    assert all(Path(p).is_file() for p in paths)

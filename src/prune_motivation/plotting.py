@@ -71,7 +71,7 @@ def plot_channel_atlas(channel_features, order, scores, path: str, title: str,
     plt.close(fig)
 
 
-def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str):
+def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str, dpi: int = 150):
     """把同一模型同一评分算法下所有层的排序通道特征图绘制到一张图上。
 
     layer_specs: 列表，每项为 dict(layer, features, order, scores, channels_per_row)；
@@ -137,7 +137,7 @@ def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str):
         row_cursor += block["rows"]
     fig.suptitle(title, y=0.998, fontsize=12)
     fig.tight_layout(rect=(0.02, 0, 1, 0.992))
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=dpi)
     plt.close(fig)
 
 
