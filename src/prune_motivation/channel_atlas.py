@@ -2,6 +2,7 @@
 
 每个样本单独前向一次，只使用该样本自身的通道特征，不跨样本平均或混合。
 """
+import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -179,6 +180,7 @@ def draw_per_sample_atlases(
         if workers > 1 and len(tasks) > 1:
             with ProcessPoolExecutor(
                 max_workers=workers,
+                mp_context=mp.get_context("spawn"),
                 initializer=_init_worker,
                 initargs=(str(exp_dir), layers, channels_per_row, dpi, target_device, str(out_dir)),
             ) as executor:

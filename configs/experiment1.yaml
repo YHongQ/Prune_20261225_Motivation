@@ -40,8 +40,8 @@ training:
   force_retrain: false        # 为 true 时覆盖已有检查点重新训练
 
 scoring:
-  available_methods: [taylor, hrank, group_fisher]  # 可选的剪枝评分算法
-  methods: [taylor, hrank, group_fisher]            # 本次执行的三种评分算法
+  available_methods: [taylor, hrank, group_fisher, l1, l2]  # 可选的剪枝评分算法
+  methods: [taylor, hrank, group_fisher, l1, l2]            # 本次执行的评分算法
   score_samples: 500          # 评分校准样本数（不超过 dataset 中 score 池大小）
   score_batch_size: 64
 
@@ -51,8 +51,8 @@ pruning:
 visualization:
   # 按类别抽取可视化样本：从 match 候选池中为每个类别确定性抽取 samples_per_class 张。
   # 原始样本图片与张量会保存到 outputs/experiment1/visualization/samples/。
-  classes: [0, 1, 2, 3]       # CIFAR-10 类别编号（0-9）
-  samples_per_class: 1        # 每个类别抽取的样本数（共 4 张）
+  classes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] # CIFAR-10 类别编号（0-9）
+  samples_per_class: 3        # 每个类别抽取的样本数（共 30 张）
   class_sample_seed: 20261225 # 按类别选样的随机种子
   # sample_indices: [...]     # 如需手动指定全局样本编号，取消注释即可覆盖按类别选样
   layers: [conv1, conv2, fc1, fc2]

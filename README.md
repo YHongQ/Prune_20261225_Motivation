@@ -92,8 +92,11 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 | Taylor Importance | 损失对通道/神经元门控变量的一阶敏感度 | 分支输出被缩放时，损失对该门控变量变化的敏感程度 | Conv、FC |
 | HRank | 卷积特征图的矩阵秩 | 特征图空间结构的秩越高，评分越高 | Conv |
 | Group Fisher | 通道/神经元门控变量的经验 Fisher 信息 | 删除该分支可能引起的损失变化信息 | Conv、FC |
+| L1 Norm | 输出滤波器/神经元权重向量的 L1 范数 | 权重绝对值之和越大，评分越高；无需校准数据 | Conv、FC |
+| L2 Norm | 输出滤波器/神经元权重向量的 L2 范数 | 权重欧氏范数越大，评分越高；无需校准数据 | Conv、FC |
 
 HRank 的空间矩阵秩定义面向卷积特征图，因此不扩展到全连接层（该算法的图中只包含卷积层）。
+L1 / L2 仅使用生产层权重（不含偏置），可直接在已训练好的模型上增量计算。
 
 ### 3.3 按类别选样与原始样本保存
 
@@ -103,7 +106,7 @@ HRank 的空间矩阵秩定义面向卷积特征图，因此不扩展到全连�
 
 对每个模型、每种评分算法、每层，按剪枝评分从高到低独立排序全部通道（同分按原通道编号升序）：
 
-1. `visualization/sorted_channels_per_sample/sample{编号}_class{类别}_idx{全局编号}_seed_{seed}_{method}.png`：**每个样本单独前向一次**、单独出图，不使用多样本平均或混合特征；一张图涵盖所有层，每个格子是该通道在该样本上的特征图（卷积层为该样本 `[C, H, W]` 特征图，FC 层为该样本神经元激活值），统一层内色彩范围，并标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。预设 N 个样本、S 个种子、M 种算法时共生成 `N × S × M` 张图。
+1. `visualization/sorted_channels_per_sample/sample{位置}_class{类别}_idx{全局编号}_seed{seed}_{method}.png`：**每个样本单独前向一次**、单独出图，不使用多样本平均或混合特征；一张图涵盖所有层，每个格子是该通道在该样本上的特征图（卷积层为该样本 `[C, H, W]` 特征图，FC 层为该样本神经元激活值），统一层内色彩范围，并标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。预设 N 个样本、S 个种子、M 种算法时共生成 `N × S × M` 张图。
    若已有历史输出（模型、掩码与样本缓存）需要按此方式重绘，无需重跑实验一：
 ```bash
 python scripts/redraw_channel_atlases.py --output-dir output1 --device cuda:1
@@ -120,14 +123,24 @@ python scripts/redraw_channel_atlases.py --output-dir output1 --device cuda:1
 python scripts/compute_similarity.py --method taylor --seed-a 11 --seed-b 22
 ```
 
-只需指定剪枝评分算法（`taylor` / `hrank` / `group_fisher`）与两个独立训练种子，脚本会加载已保存的两个最终模型、剪枝掩码和原始样本，按余弦相似度计算：
+只需指定剪枝评分算法（`taylor` / `hrank` / `group_fisher` / `l1` / `l2`）与两个独立训练种子，脚本会加载已保存的两个最终模型、剪枝掩码和原始样本，按余弦相似度计算：
 
 - **排序前**：原始通道编号对齐的对角线 `S[i, i]` 均值。
 - **排序后**：两模型各自按评分降序第 k 名对齐的 `S[orderA[k], orderB[k]]` 均值。
 
 结果输出到 `outputs/experiment1/similarity_{method}_{seedA}_vs_{seedB}.txt`（同时生成同名 CSV/JSON），含逐层与总体两个指标值及差值。可选 `--device cpu`、`--layers`、`--keep-ratio`。
 
-### 3.6 默认配置与输出
+### 3.6 对已训练模型增量执行 L1 / L2 范数评分与出图
+
+无需重新训练，直接读取 `checkpoints/alexcifarnet_seed_*.pt`，对全部已发现种子计算 L1/L2 范数评分、保存 `scores/`、`masks/`、`models/` 并追加 `score_rankings.csv`，最后执行与实验一相同的逐样本可视化：
+
+```bash
+python scripts/run_norm_scoring.py --output-dir outputs --methods l1 l2 --device cuda:1
+```
+
+只重绘已有 L1/L2 产物时可单独运行 `scripts/redraw_channel_atlases.py --output-dir outputs --methods l1 l2`。
+
+### 3.7 默认配置与输出
 
 ```yaml
 dataset:
@@ -139,8 +152,8 @@ model:
 training:
   seeds: [11, 22, 33, 44]
 scoring:
-  available_methods: [taylor, hrank, group_fisher]
-  methods: [taylor, hrank, group_fisher]
+  available_methods: [taylor, hrank, group_fisher, l1, l2]
+  methods: [taylor, hrank, group_fisher, l1, l2]
   score_samples: 500
 pruning:
   keep_ratio: 1.0             # 1.0=不剪枝，仅留存掩码与排名

@@ -271,3 +271,18 @@ def test_per_sample_atlas_redraw(tmp_path):
     )
     assert len(paths) == 6  # 2 个样本 × 3 种评分算法
     assert all(Path(p).is_file() for p in paths)
+
+
+def test_l1_l2_weight_norm_scoring():
+    model = AlexCifarNet().eval()
+    with torch.no_grad():
+        model.features[0].weight.copy_(torch.ones(64, 3, 5, 5))
+        model.features[0].bias.fill_(999.0)  # 偏置不参与范数评分
+    scores_l1 = estimate_importance(model, None, "l1", torch.device("cpu"))
+    scores_l2 = estimate_importance(model, None, "l2", torch.device("cpu"))
+    assert set(scores_l1) == set(SUPPORTED_LAYERS)
+    assert np.allclose(scores_l1["conv1"], 75.0)
+    assert np.allclose(scores_l2["conv1"], np.sqrt(75.0))
+    assert np.array_equal(
+        scores_l1["conv1"], scores_l1["conv1"][np.argsort(-scores_l1["conv1"])]
+    )

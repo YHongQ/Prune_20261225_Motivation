@@ -169,7 +169,7 @@ def main():
         description="按指定剪枝评分算法与两个种子，计算排序前/排序后的通道余弦相似度。"
     )
     parser.add_argument("--method", required=True,
-                        help="剪枝评分算法：taylor / hrank / group_fisher")
+                        help="剪枝评分算法：taylor / hrank / group_fisher / l1 / l2")
     parser.add_argument("--seed-a", type=int, required=True, help="第一个模型的随机种子")
     parser.add_argument("--seed-b", type=int, required=True, help="第二个模型的随机种子")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "configs" / "experiment1.yaml"))
