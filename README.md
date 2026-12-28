@@ -120,7 +120,7 @@ python scripts/redraw_channel_atlases.py --output-dir output1 --device cuda:1
 
 #### 3.4.1 按三份原始源码对齐的精简评分与出图
 
-`scripts/run_source_aligned_scoring.py` 直接读取 `checkpoints/` 中已训练好的模型，使用训练集前 640 张增强样本（与 HRank `--limit 5 × 128` 一致）按上述源码公式重算 Taylor / HRank / Group Fisher 评分、掩码、排名与新旧排序对比报告（`corrected_scoring_report.txt`、`fc_masks/*_fc_masks.txt`）；可视化仅取每类别第一个样本，只对 conv1 / conv2 绘制单样本通道特征图，fc1 / fc2 不绘制激活特征而只显示二值剪枝掩码（绿色 KEEP / 红色 PRUNE）：
+`scripts/run_source_aligned_scoring.py` 直接读取 `checkpoints/` 中已训练好的模型，使用训练集前 640 张增强样本（与 HRank `--limit 5 × 128` 一致）按上述源码公式重算 Taylor / HRank / Group Fisher 评分、掩码、排名与新旧排序对比报告（`corrected_scoring_report.txt`、`fc_masks/*_fc_masks.txt`）；可视化仅取每类别第一个样本，只对 conv1 / conv2 绘制 1:1 正方形的单样本通道特征图；fc1 / fc2 不出现在图中，其剪枝掩码只保存于 `masks/` 与 `fc_masks/`：
 
 ```bash
 python scripts/run_source_aligned_scoring.py --output-dir outputs --device cuda:1

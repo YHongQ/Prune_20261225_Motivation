@@ -121,10 +121,11 @@ def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str, dpi: int 
         height_ratios.extend([ratio] * block["rows"])
         if block_index < len(blocks) - 1:
             height_ratios.append(0.15)
+    cell_inches = max(1.4, 12.0 / max_cols)
     fig, axes = plt.subplots(
         total_rows, max_cols,
-        figsize=(max(12.0, max_cols * 1.35),
-                 max(4.0, sum(height_ratios) * 1.85)),
+        figsize=(max(12.0, max_cols * cell_inches),
+                 max(4.0, sum(height_ratios) * cell_inches)),
         gridspec_kw={"height_ratios": height_ratios},
         squeeze=False,
     )
@@ -152,7 +153,7 @@ def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str, dpi: int 
             else:
                 item = items[rank]
                 display = item.reshape(1, -1) if item.ndim == 1 else item
-                ax.imshow(display, aspect="auto", interpolation="nearest",
+                ax.imshow(display, aspect="equal", interpolation="nearest",
                           cmap="magma", vmin=block["vmin"], vmax=block["vmax"])
                 ax.set_title(f"r{rank} #{int(channel_id)}\nscore={scores[int(channel_id)]:.4f}",
                              fontsize=6.0, pad=2)

@@ -11,8 +11,8 @@
 
 可视化范围：
   - 每个类别只取第一个可视化样本；
-  - 仅 conv1 / conv2 绘制单样本通道特征图；
-  - fc1 / fc2 不绘制特征，只输出二值剪枝掩码（KEEP/PRUNE）与完整掩码文件。
+  - 仅 conv1 / conv2 绘制单样本通道特征图，特征格保持 1:1 正方形；
+  - fc1 / fc2 不出现在图中，只输出二值剪枝掩码文件与文本报告。
 
 示例：
   python scripts/run_source_aligned_scoring.py --output-dir outputs --device cuda:1
@@ -156,28 +156,20 @@ def _render_one_task(pos: int, seed: int, method: str) -> str:
             )
             if order_key not in masks or score_key not in masks:
                 continue
-            if layer in VISUAL_LAYERS:
-                activation = capture_probe_feature_batch(
-                    model, sample_tensor, layer, state["device"]
-                )[0]
-                specs.append({
-                    "layer": layer,
-                    "features": activation.cpu().numpy(),
-                    "order": masks[order_key],
-                    "scores": masks[score_key],
-                    "channels_per_row": state["channels_per_row"],
-                    "mask_only": False,
-                })
-            else:
-                specs.append({
-                    "layer": f"{layer} (仅掩码)",
-                    "features": [],
-                    "order": masks[order_key],
-                    "scores": masks[score_key],
-                    "keep_mask": masks.get(mask_key),
-                    "channels_per_row": state["channels_per_row"],
-                    "mask_only": True,
-                })
+            # 仅绘制卷积层特征；全连接层不出现在图中，掩码另存于 masks/ 与 fc_masks/。
+            if layer not in VISUAL_LAYERS:
+                continue
+            activation = capture_probe_feature_batch(
+                model, sample_tensor, layer, state["device"]
+            )[0]
+            specs.append({
+                "layer": layer,
+                "features": activation.cpu().numpy(),
+                "order": masks[order_key],
+                "scores": masks[score_key],
+                "channels_per_row": state["channels_per_row"],
+                "mask_only": False,
+            })
     cls = int(state["samples"]["classes"][pos])
     global_idx = int(state["samples"]["indices"][pos])
     filename = f"sample{pos:02d}_class{cls}_idx{global_idx}_seed{seed}_{method}.png"
@@ -185,7 +177,7 @@ def _render_one_task(pos: int, seed: int, method: str) -> str:
     plot_multi_layer_channel_atlas(
         specs, str(path),
         title=f"seed {seed} | {method} | 单样本 类别{cls} / 样本#{global_idx}"
-              f" | conv1/conv2 特征 + fc1/fc2 剪枝掩码（r0=最高分）",
+              f" | conv1/conv2 排序通道特征（r0=最高分）",
         dpi=state["dpi"],
     )
     return str(path)
