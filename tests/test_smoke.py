@@ -286,3 +286,40 @@ def test_l1_l2_weight_norm_scoring():
     assert np.array_equal(
         scores_l1["conv1"], scores_l1["conv1"][np.argsort(-scores_l1["conv1"])]
     )
+
+
+def test_taylor_weight_matches_source_formula():
+    torch.manual_seed(5)
+    model = AlexCifarNet().eval()
+    x = torch.randn(1, 3, 32, 32)
+    y = torch.tensor([3])
+    loss = torch.nn.functional.cross_entropy(model(x), y)
+    loss.backward()
+    expected = (
+        model.features[0].weight.detach() * model.features[0].weight.grad.detach()
+    ).pow(2).flatten(start_dim=1).sum(dim=1).numpy()
+    scores = estimate_importance(model, [(x, y)], "taylor",
+                                 torch.device("cpu"), max_samples=1)
+    assert np.allclose(scores["conv1"], expected, rtol=1e-5, atol=1e-8)
+
+
+def test_group_fisher_matches_sum_squared_gate_gradient():
+    torch.manual_seed(6)
+    model = AlexCifarNet().eval()
+    x = torch.randn(1, 3, 32, 32)
+    y = torch.tensor([4])
+    captured = {}
+    handle = model.features[1].register_forward_hook(
+        lambda _m, _i, out: captured.__setitem__("conv1", out)
+    )
+    try:
+        logits = model(x)
+        loss = torch.nn.functional.cross_entropy(logits, y)
+        act = captured["conv1"]
+        grad, = torch.autograd.grad(loss, act)
+        expected = (act.detach() * grad.detach()).flatten(start_dim=2).sum(dim=2).pow(2).sum(dim=0).numpy()
+    finally:
+        handle.remove()
+    scores = estimate_importance(model, [(x, y)], "group_fisher",
+                                 torch.device("cpu"), max_samples=1)
+    assert np.allclose(scores["conv1"], expected, rtol=1e-5, atol=1e-8)

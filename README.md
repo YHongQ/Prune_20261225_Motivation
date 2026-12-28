@@ -89,13 +89,14 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 
 | 算法 | 主要依据 | 本项目中的评分解释 | 适用层 |
 |---|---|---|---|
-| Taylor Importance | 损失对通道/神经元门控变量的一阶敏感度 | 分支输出被缩放时，损失对该门控变量变化的敏感程度 | Conv、FC |
-| HRank | 卷积特征图的矩阵秩 | 特征图空间结构的秩越高，评分越高 | Conv |
-| Group Fisher | 通道/神经元门控变量的经验 Fisher 信息 | 删除该分支可能引起的损失变化信息 | Conv、FC |
+| Taylor Importance | 权重一阶泰勒项 `(W · ∂L/∂W)²` | 对齐 `Taylor_pruning-master/pruning_engine.py` method 0：逐权重元素平方后按输出滤波器求和，取校准样本均值 | Conv、FC |
+| HRank | 卷积 ReLU 特征图的矩阵秩 | 对齐 `HRank-master/rank_generation.py`：逐通道 `matrix_rank` 的样本均值 | Conv |
+| Group Fisher | 通道门控上的经验 Fisher 信息 | 对齐 `FisherPruning-main/.../fisher_pruning.py`：`F_c = Σ_b (Σ_spatial a_c · ∂L/∂a_c)²`，沿校准样本求和 | Conv、FC |
 | L1 Norm | 输出滤波器/神经元权重向量的 L1 范数 | 权重绝对值之和越大，评分越高；无需校准数据 | Conv、FC |
 | L2 Norm | 输出滤波器/神经元权重向量的 L2 范数 | 权重欧氏范数越大，评分越高；无需校准数据 | Conv、FC |
 
 HRank 的空间矩阵秩定义面向卷积特征图，因此不扩展到全连接层（该算法的图中只包含卷积层）。
+Group Fisher 原源码在 Conv2d **输入通道**上估计 Fisher 并用 `fisher/delta`（FLOPs/激活代价）跨层选通道；本实现将同一经验 Fisher 估计量作用于逐层输出通道门控，以保持与通道排序和特征图编号一致（单层内 `delta` 为常数，不影响层内排序）。
 L1 / L2 仅使用生产层权重（不含偏置），可直接在已训练好的模型上增量计算。
 
 ### 3.3 按类别选样与原始样本保存
@@ -116,6 +117,18 @@ python scripts/redraw_channel_atlases.py --output-dir output1 --device cuda:1
 2. `masks/seed_{seed}_{method}.npz`：每层保存 `*_order`（排名到原通道编号）、`*_ranks`、`*_scores`、`*_sorted_scores`、`*_keep_mask`（按 `pruning.keep_ratio` 得到的布尔保留掩码）。
 3. `models/seed_{seed}_{method}.pt`：保存该（种子，算法）对应的最终训练模型权重与模型/训练配置。
 4. `score_rankings.csv`：完整排名、原通道编号、得分与是否保留。
+
+#### 3.4.1 按三份原始源码对齐的精简评分与出图
+
+`scripts/run_source_aligned_scoring.py` 直接读取 `checkpoints/` 中已训练好的模型，使用训练集前 640 张增强样本（与 HRank `--limit 5 × 128` 一致）按上述源码公式重算 Taylor / HRank / Group Fisher 评分、掩码、排名与新旧排序对比报告（`corrected_scoring_report.txt`、`fc_masks/*_fc_masks.txt`）；可视化仅取每类别第一个样本，只对 conv1 / conv2 绘制单样本通道特征图，fc1 / fc2 不绘制激活特征而只显示二值剪枝掩码（绿色 KEEP / 红色 PRUNE）：
+
+```bash
+python scripts/run_source_aligned_scoring.py --output-dir outputs --device cuda:1
+# 只调整掩码保留比例（不改动模型权重）：--keep-ratio 0.5
+# 仅用已保存掩码重绘：--visualization-only
+```
+
+输出目录为 `visualization/corrected_channels_per_sample/`；旧评分与掩码备份于 `scores_legacy/`、`masks_legacy/`。
 
 ### 3.5 单独计算排序前/排序后余弦相似度
 

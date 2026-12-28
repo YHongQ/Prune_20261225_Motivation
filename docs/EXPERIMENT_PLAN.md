@@ -110,7 +110,13 @@ visualization:
 
 ### 4.3 重要性评分算法
 
-评分在训练完成后计算，输出每层每个通道/神经元的得分，不删减网络结构：`Taylor`、`HRank`（仅卷积层）、`Group Fisher`，定义与第 4.3 节原公式相同；另常用权重范数评分 `L1` / `L2`（输出滤波器或神经元权重向量的 L1/L2 范数，仅权重、不含偏置，无需校准数据）。4 个独立模型 × 3 种原始算法产生 12 组评分/掩码/最终模型；对已有检查点还可通过 `scripts/run_norm_scoring.py` 增量补算 L1/L2，得到额外 8 组。每个样本单独前向出图，N 个样本 × S 个种子 × M 种算法共产生 N·S·M 张排序通道特征图。
+评分在训练完成后计算，输出每层每个通道/神经元的得分，不删减网络结构。三种算法公式严格对齐 `PruneSourceCode/` 下的三份原始源码：
+
+- `Taylor`：`Taylor_pruning-master/pruning_engine.py` method 0，`(W · ∂L/∂W)²` 逐权重元素平方后按输出滤波器求和并取校准样本均值；
+- `HRank`（仅卷积层）：`HRank-master/rank_generation.py`，ReLU 输出逐通道特征图矩阵秩的样本均值；
+- `Group Fisher`：`FisherPruning-main/.../fisher_pruning.py`，`F_c = Σ_b (Σ_spatial a_c · ∂L/∂a_c)²`（输出通道门控上的经验 Fisher，沿样本求和）。
+
+另提供常用权重范数评分 `L1` / `L2`（仅权重、不含偏置，无需校准数据）。4 个独立模型 × 3 种原始算法产生 12 组评分/掩码/最终模型；对已有检查点可通过 `scripts/run_norm_scoring.py` 增量补算 L1/L2，通过 `scripts/run_source_aligned_scoring.py` 按源码公式重算三种评分并生成精简可视化（每类别仅第一个样本、只画 conv1/conv2 特征、fc1/fc2 仅输出剪枝掩码）。每个样本单独前向出图，N 个样本 × S 个种子 × M 种算法共产生 N·S·M 张排序通道特征图。
 
 ### 4.4 独立评分排序与通道特征图
 

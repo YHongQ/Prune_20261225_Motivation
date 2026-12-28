@@ -3,6 +3,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
 import numpy as np
 
 plt.rcParams["font.sans-serif"] = ["Noto Sans CJK JP", "DejaVu Sans"]
@@ -76,36 +77,55 @@ def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str, dpi: int 
 
     layer_specs: 列表，每项为 dict(layer, features, order, scores, channels_per_row)；
     features 按原始通道编号索引，为 [H, W] 特征图或 [观测数] 激活序列。
+    若 spec 含 mask_only=True，则该层只绘制二值剪枝掩码（不显示特征激活），
+    需提供 keep_mask（按原始通道编号索引的布尔数组）。
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    mask_cmap = ListedColormap(["#e41a1c", "#4daf4a"])
     blocks = []
     for spec in layer_specs:
         scores = np.asarray(spec["scores"], dtype=np.float64)
         order = np.asarray(spec["order"], dtype=np.int64)
-        features = list(spec["features"])
-        cols = max(1, min(int(spec.get("channels_per_row", 16)), len(features)))
-        rows = (len(features) + cols - 1) // cols
+        mask_only = bool(spec.get("mask_only", False))
+        keep_mask = (np.asarray(spec["keep_mask"], dtype=bool)
+                     if spec.get("keep_mask") is not None else None)
+        features = [] if mask_only else list(spec["features"])
+        count = len(order)
+        cols = max(1, min(int(spec.get("channels_per_row", 16)), count))
+        rows = (count + cols - 1) // cols
         items = []
-        for channel_id in order:
-            item = np.asarray(features[int(channel_id)], dtype=np.float64)
-            if item.ndim == 0:
-                item = np.asarray([float(item)])
-            items.append(item)
-        vmin = min(float(np.min(item)) for item in items)
-        vmax = max(float(np.max(item)) for item in items)
-        if vmax <= vmin:
-            vmax = vmin + 1e-6
+        if not mask_only:
+            for channel_id in order:
+                item = np.asarray(features[int(channel_id)], dtype=np.float64)
+                if item.ndim == 0:
+                    item = np.asarray([float(item)])
+                items.append(item)
+            vmin = min(float(np.min(item)) for item in items)
+            vmax = max(float(np.max(item)) for item in items)
+            if vmax <= vmin:
+                vmax = vmin + 1e-6
+        else:
+            vmin, vmax = 0.0, 1.0
         blocks.append({
             "layer": spec["layer"], "scores": scores, "order": order,
             "items": items, "cols": cols, "rows": rows,
             "vmin": vmin, "vmax": vmax,
+            "mask_only": mask_only, "keep_mask": keep_mask,
         })
     max_cols = max(block["cols"] for block in blocks)
     total_rows = sum(block["rows"] for block in blocks) + len(blocks) - 1
+    height_ratios = []
+    for block_index, block in enumerate(blocks):
+        ratio = 0.28 if block["mask_only"] else 1.0
+        height_ratios.extend([ratio] * block["rows"])
+        if block_index < len(blocks) - 1:
+            height_ratios.append(0.15)
     fig, axes = plt.subplots(
         total_rows, max_cols,
-        figsize=(max(12.0, max_cols * 1.35), max(4.0, total_rows * 1.85)),
+        figsize=(max(12.0, max_cols * 1.35),
+                 max(4.0, sum(height_ratios) * 1.85)),
+        gridspec_kw={"height_ratios": height_ratios},
         squeeze=False,
     )
     row_cursor = 0
@@ -119,12 +139,23 @@ def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str, dpi: int 
         items = block["items"]
         for rank, channel_id in enumerate(order):
             ax = axes[row_cursor + rank // block["cols"], rank % block["cols"]]
-            item = items[rank]
-            display = item.reshape(1, -1) if item.ndim == 1 else item
-            ax.imshow(display, aspect="auto", interpolation="nearest",
-                      cmap="magma", vmin=block["vmin"], vmax=block["vmax"])
-            ax.set_title(f"r{rank} #{int(channel_id)}\nscore={scores[int(channel_id)]:.4f}",
-                         fontsize=6.0, pad=2)
+            if block["mask_only"]:
+                kept = bool(block["keep_mask"][int(channel_id)])
+                ax.imshow(np.array([[1.0 if kept else 0.0]]), aspect="auto",
+                          interpolation="nearest", cmap=mask_cmap,
+                          vmin=0.0, vmax=1.0)
+                ax.set_title(
+                    f"r{rank} #{int(channel_id)}\n"
+                    f"score={scores[int(channel_id)]:.4f} | {'KEEP' if kept else 'PRUNE'}",
+                    fontsize=6.0, pad=2,
+                )
+            else:
+                item = items[rank]
+                display = item.reshape(1, -1) if item.ndim == 1 else item
+                ax.imshow(display, aspect="auto", interpolation="nearest",
+                          cmap="magma", vmin=block["vmin"], vmax=block["vmax"])
+                ax.set_title(f"r{rank} #{int(channel_id)}\nscore={scores[int(channel_id)]:.4f}",
+                             fontsize=6.0, pad=2)
             ax.set_xticks([])
             ax.set_yticks([])
         # 在每个层区块首行左侧标注层名。
