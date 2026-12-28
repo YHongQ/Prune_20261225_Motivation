@@ -1,5 +1,6 @@
-# 实验一：独立训练模型的剪枝评分排序与特征相似度对齐验证
-# 只计算每层剪枝评分，不做任何剪枝；按评分独立排序通道后比较特征相似度。
+# 实验一：独立训练模型的逐层剪枝评分、排序可视化与掩码/模型留存
+# 只评分、按评分独立排序并出图，不在本实验计算相似度；
+# 相似度请用 scripts/compute_similarity.py --method ... --seed-a ... --seed-b ... 单独计算。
 # 默认使用第二张 GPU；若 cuda:1 负载较高，可改成 cuda:0 或使用 --device 覆盖。
 
 device: cuda:1
@@ -13,7 +14,7 @@ dataset:
   split_seed: 20261225
   train_samples: 45000
   score_samples: 500          # 用于估计剪枝评分的校准样本数
-  match_samples: 500
+  match_samples: 500          # 可视化样本的候选池（held-out，不参与训练和评分）
   batch_size: 128
   score_batch_size: 64
   match_batch_size: 64
@@ -26,7 +27,7 @@ model:
   num_classes: 10
 
 training:
-  seeds: [11, 22, 33, 44, 55] # 独立初始化并训练的模型随机种子
+  seeds: [11, 22, 33, 44]     # 四个独立初始化并训练的模型随机种子
   epochs: 100
   lr: 0.01
   momentum: 0.9
@@ -40,16 +41,20 @@ training:
 
 scoring:
   available_methods: [taylor, hrank, group_fisher]  # 可选的剪枝评分算法
-  methods: [taylor, hrank, group_fisher]            # 本次实验启用的评分算法
+  methods: [taylor, hrank, group_fisher]            # 本次执行的三种评分算法
   score_samples: 500          # 评分校准样本数（不超过 dataset 中 score 池大小）
   score_batch_size: 64
 
+pruning:
+  keep_ratio: 1.0             # 掩码保留比例（1.0=不剪枝，仅保存完整排名与全 True 掩码）
+
 visualization:
-  # 用于提取可视化特征与计算通道相似度的样本（CIFAR-10 官方训练集全局编号）。
-  # 默认 4 张来自 held-out match 划分、类别均衡的样本；可自由增删编号。
-  sample_indices: [7727, 21971, 35069, 28157]
-  model_pairs: [[11, 22]]     # 要比较的模型对；设为 null 则对 seeds 做全部两两组合
+  # 按类别抽取可视化样本：从 match 候选池中为每个类别确定性抽取 samples_per_class 张。
+  # 原始样本图片与张量会保存到 outputs/experiment1/visualization/samples/。
+  classes: [0, 1, 2, 3]       # CIFAR-10 类别编号（0-9）
+  samples_per_class: 1        # 每个类别抽取的样本数（共 4 张）
+  class_sample_seed: 20261225 # 按类别选样的随机种子
+  # sample_indices: [...]     # 如需手动指定全局样本编号，取消注释即可覆盖按类别选样
   layers: [conv1, conv2, fc1, fc2]
   spatial_pool: 4             # 卷积通道特征图池化后的空间尺寸
-  channels_per_row: 16        # 通道特征图中每行排列的通道数
-  top_fraction: 0.2           # 统计前/后 20% 排名位置的相似度
+  channels_per_row: 8         # 通道特征图中每行排列的通道数

@@ -3,10 +3,15 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from prune_motivation.experiment1 import _build_masks, _select_visualization_samples
 from prune_motivation.matching import cosine_similarity_matrix
 from prune_motivation.merging import structurally_prune
 from prune_motivation.model import AlexCifarNet, SUPPORTED_LAYERS, count_parameters
-from prune_motivation.plotting import plot_channel_atlas, plot_ordered_similarity
+from prune_motivation.plotting import (
+    plot_channel_atlas,
+    plot_multi_layer_channel_atlas,
+    plot_ordered_similarity,
+)
 from prune_motivation.rank_alignment import (
     compare_rankings,
     rank_channels_descending,
@@ -186,3 +191,46 @@ def test_channel_atlas_and_ordered_similarity_plots(tmp_path):
         "test similarity", "B", "A",
     )
     assert sim_path.is_file() and sim_path.stat().st_size > 0
+
+
+def test_build_masks_orders_and_keep_mask():
+    scores = {"conv1": np.array([0.1, 0.9, 0.5, 0.7])}
+    masks = _build_masks({"taylor": scores}, keep_ratio=0.5)["taylor"]
+    assert masks["conv1_order"].tolist() == [1, 3, 2, 0]
+    assert masks["conv1_ranks"].tolist() == [3, 0, 2, 1]
+    assert masks["conv1_keep_mask"].tolist() == [False, True, False, True]
+    assert np.allclose(masks["conv1_scores"], scores["conv1"])
+
+
+def test_select_visualization_samples_by_class():
+    class DummyDataset:
+        targets = [0, 1, 0, 1, 2, 3, 2, 3] * 10
+
+        def __len__(self):
+            return len(self.targets)
+
+    bundle = {
+        "score_dataset": DummyDataset(),
+        "match_indices": list(range(len(DummyDataset.targets))),
+    }
+    indices, classes = _select_visualization_samples(
+        bundle, {"split_seed": 7},
+        {"classes": [0, 2], "samples_per_class": 2, "class_sample_seed": 7},
+    )
+    assert len(indices) == 4 and len(set(indices)) == 4
+    assert classes == [0, 0, 2, 2]
+    assert all(DummyDataset.targets[i] == c for i, c in zip(indices, classes))
+
+
+def test_multi_layer_channel_atlas_plot(tmp_path):
+    scores = np.linspace(0.0, 1.0, 8)
+    order, _, _ = rank_channels_descending(scores)
+    specs = [
+        {"layer": "conv1", "features": np.arange(8 * 4 * 4).reshape(8, 4, 4),
+         "order": order, "scores": scores, "channels_per_row": 4},
+        {"layer": "fc1", "features": np.arange(8 * 2).reshape(8, 2),
+         "order": order, "scores": scores, "channels_per_row": 4},
+    ]
+    path = tmp_path / "seed_11_taylor.png"
+    plot_multi_layer_channel_atlas(specs, str(path), "seed 11 | taylor")
+    assert path.is_file() and path.stat().st_size > 0

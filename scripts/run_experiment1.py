@@ -12,7 +12,7 @@ from prune_motivation.experiment1 import run_experiment1
 
 def main():
     parser = argparse.ArgumentParser(
-        description="运行实验一：按剪枝评分独立排序通道并对比特征相似度（只评分，不剪枝）。"
+        description="运行实验一：逐层剪枝评分、按类别样本排序可视化，保存剪枝掩码与最终模型。"
     )
     parser.add_argument("--config", default=str(PROJECT_ROOT / "configs" / "experiment1.yaml"))
     parser.add_argument("--device", choices=["cuda:0", "cuda:1"], default=None, help="覆盖 YAML 中的 GPU 设备设置。")

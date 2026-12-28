@@ -4,8 +4,8 @@
 
 本仓库实现两项可以分别启动、分别配置的观察实验：
 
-1. **实验一：剪枝评分排序下的特征相似度对齐验证（Score-Ranked Channel Alignment）**  
-   独立初始化并训练多个 AlexCifarNet，训练完成后只计算每层的剪枝重要性评分、**不做任何剪枝**；将两个模型的通道各自按评分独立排序，绘制标注「原通道编号 + 得分」的通道特征图，并在 txt 报告中对比未排序与排序后的通道特征相似度。
+1. **实验一：独立模型的剪枝评分排序可视化与掩码/模型留存（Score-Ranked Channel Visualization）**  
+   独立初始化并训练多个 AlexCifarNet，按类别抽取并保存原始可视化样本；训练完成后只计算每层的剪枝重要性评分、**不做任何剪枝**，每个模型针对每种评分算法各输出一张按评分排序、标注「原通道编号 + 得分」的通道特征图，并保存每个（种子，算法）的剪枝掩码与最终模型。相似度由 `scripts/compute_similarity.py` 单独计算。
 2. **实验二：直接剪枝与冗余分支合并对比（Redundancy-Aware Structured Pruning）**  
    在同一个训练完成的模型内，选择重要性较低的通道/神经元，比较直接删除、重要性加权参数合并、激活重构合并以及随机合并对模型准确率和特征表示的影响。
 
@@ -71,7 +71,7 @@ Windows 环境激活虚拟环境的命令：
 
 ---
 
-## 3. 实验一：剪枝评分排序下的特征相似度对齐验证
+## 3. 实验一：独立模型的剪枝评分排序可视化与掩码/模型留存
 
 ### 3.1 启动命令
 
@@ -79,13 +79,13 @@ Windows 环境激活虚拟环境的命令：
 python scripts/run_experiment1.py --config configs/experiment1.yaml
 ```
 
-默认使用随机种子 11、22、33、44、55 独立初始化并训练 AlexCifarNet，网络结构、训练数据拆分和训练超参数保持一致；默认只比较模型对 `[11, 22]`。检查点保存在 `outputs/checkpoints/`，不存在时若 `training.train_if_missing=true` 会自动训练，`training.force_retrain=true` 则覆盖重训。
+默认使用随机种子 11、22、33、44 独立初始化并训练 AlexCifarNet，网络结构、训练数据拆分和训练超参数保持一致；检查点保存在 `outputs/checkpoints/`，不存在时若 `training.train_if_missing=true` 会自动训练，`training.force_retrain=true` 则覆盖重训。
 
-训练完成后**不进行剪枝**，只对每层计算剪枝重要性评分，并按评分排序观察通道特征是否可对齐。
+训练完成后**不剪枝、也不计算相似度**：对每层计算剪枝重要性评分，按评分从高到低独立排序全部通道，每个模型针对每种评分算法输出一张排序通道特征图，并保存剪枝掩码与最终模型。
 
 ### 3.2 评分算法
 
-配置文件中 `scoring.available_methods` 列出可选算法，`scoring.methods` 指定本次启用算法：
+配置文件中 `scoring.available_methods` 列出可选算法，`scoring.methods` 指定本次执行算法（默认三种都执行，因此每个独立训练模型输出三张图）：
 
 | 算法 | 主要依据 | 本项目中的评分解释 | 适用层 |
 |---|---|---|---|
@@ -93,37 +93,35 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 | HRank | 卷积特征图的矩阵秩 | 特征图空间结构的秩越高，评分越高 | Conv |
 | Group Fisher | 通道/神经元门控变量的经验 Fisher 信息 | 删除该分支可能引起的损失变化信息 | Conv、FC |
 
-HRank 的空间矩阵秩定义面向卷积特征图，因此本项目不将 HRank 直接扩展到全连接层。
+HRank 的空间矩阵秩定义面向卷积特征图，因此不扩展到全连接层（该算法的图中只包含卷积层）。
 
-本项目的 Taylor 评分通过后 ReLU 激活上的乘性门控梯度估计：
+### 3.3 按类别选样与原始样本保存
 
+`visualization.classes` 指定类别（默认 `[0, 1, 2, 3]`），`visualization.samples_per_class` 指定每类样本数；程序从 held-out 的 `match` 划分中按 `class_sample_seed` 确定性抽取，避免与训练/评分校准样本重叠。抽取出的**原始 CIFAR-10 图片**保存为 `visualization/samples/class{类别}_idx{编号}.png`，精确输入张量及类别/全局编号保存于 `samples.pt` 与 `samples.json`。如需手动指定样本，可用 `visualization.sample_indices` 覆盖按类别选样。
+
+### 3.4 排序通道特征图、掩码与最终模型
+
+对每个模型、每种评分算法、每层，按剪枝评分从高到低独立排序全部通道（同分按原通道编号升序）：
+
+1. `visualization/sorted_channels/seed_{seed}_{method}.png`：一张图涵盖所有层，每个格子是该通道的特征图（卷积层取所选类别样本的平均特征图，FC 层展示各样本上的激活序列），统一层内色彩范围，并标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。
+2. `masks/seed_{seed}_{method}.npz`：每层保存 `*_order`（排名到原通道编号）、`*_ranks`、`*_scores`、`*_sorted_scores`、`*_keep_mask`（按 `pruning.keep_ratio` 得到的布尔保留掩码）。
+3. `models/seed_{seed}_{method}.pt`：保存该（种子，算法）对应的最终训练模型权重与模型/训练配置。
+4. `score_rankings.csv`：完整排名、原通道编号、得分与是否保留。
+
+### 3.5 单独计算排序前/排序后余弦相似度
+
+```bash
+python scripts/compute_similarity.py --method taylor --seed-a 11 --seed-b 22
 ```
-dL/dm_c = sum_spatial(a_c * dL/da_c)
-Taylor(c) = mean_n |dL_n/dm_c|
-```
 
-Group Fisher 使用 `Fisher(c) = mean_n (dL_n/dm_c)^2`。对于当前串行 AlexCifarNet，本实现采用每个输出滤波器/神经元作为一个门控组的特化估计，**不是对 Group Fisher 原论文中所有图分组构造与资源归一化细节的完整复现**。
+只需指定剪枝评分算法（`taylor` / `hrank` / `group_fisher`）与两个独立训练种子，脚本会加载已保存的两个最终模型、剪枝掩码和原始样本，按余弦相似度计算：
 
-### 3.3 排序与特征通道图
+- **排序前**：原始通道编号对齐的对角线 `S[i, i]` 均值。
+- **排序后**：两模型各自按评分降序第 k 名对齐的 `S[orderA[k], orderB[k]]` 均值。
 
-1. 在 `visualization.sample_indices` 指定的 CIFAR-10 训练样本上提取各模型每层通道的激活（`PROBE_MODULES`，卷积层池化/LRN 之后、FC 层 ReLU 之后）。
-2. 对每个模型、每层，按剪枝评分从高到低独立排列全部通道（同分按原通道编号升序打破平局），生成**通道特征图**：
-   - 卷积层：每个格子是该通道的特征图，统一色彩范围。
-   - 全连接层：每个格子是该神经元在全部可视化样本上的激活序列。
-   - 每个格子标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。
-3. 两个模型各自独立排序后，将相似度矩阵按相同排名重排，得到排序后的特征相似度热图；同时保留原始编号顺序的未排序热图与对齐曲线作为对照。
+结果输出到 `outputs/experiment1/similarity_{method}_{seedA}_vs_{seedB}.txt`（同时生成同名 CSV/JSON），含逐层与总体两个指标值及差值。可选 `--device cpu`、`--layers`、`--keep-ratio`。
 
-### 3.4 未排序 vs 排序后的相似度计算
-
-对同一层的相似度矩阵 `S[i, j] = cosine(channel_A_i, channel_B_j)`：
-
-- **未排序**：直接按原始编号对齐第 `i` 个通道，取对角线 `S[i, i]`。
-- **按评分排序**：设 `orderA`、`orderB` 为两模型按评分降序的通道编号序列，取 `S[orderA[k], orderB[k]]`。
-- **匈牙利匹配**（上界参考）：全局一对一最大总相似度匹配，用于判断独立评分排序距离最优排列还有多远。
-
-`rank_similarity_report.txt` 输出汇总表与逐项统计（均值、标准差、中位数、最小/最大值、前 20%/后 20% 排名位置均值、高于矩阵均值的比例、排序减未排序的差值与相对提升、同索引评分 Spearman）；`details/*.txt` 给出每个排名的原通道编号、双方得分及排序/未排序余弦。
-
-### 3.5 默认可视化样本与配置
+### 3.6 默认配置与输出
 
 ```yaml
 dataset:
@@ -133,32 +131,28 @@ dataset:
 model:
   name: alexcifarnet
 training:
-  seeds: [11, 22, 33, 44, 55]
+  seeds: [11, 22, 33, 44]
 scoring:
   available_methods: [taylor, hrank, group_fisher]
   methods: [taylor, hrank, group_fisher]
   score_samples: 500
+pruning:
+  keep_ratio: 1.0             # 1.0=不剪枝，仅留存掩码与排名
 visualization:
-  sample_indices: [7727, 21971, 35069, 28157]  # 可视化样本（CIFAR-10 训练集全局编号）
-  model_pairs: [[11, 22]]                       # null 表示全部两两组合
+  classes: [0, 1, 2, 3]
+  samples_per_class: 1
+  class_sample_seed: 20261225
 ```
-
-`sample_indices` 中的默认编号来自类别均衡的 held-out 划分，未参与模型训练与评分校准；可按需替换为任意 CIFAR-10 训练集样本编号。
-
-### 3.6 主要输出
 
 结果保存在 `outputs/experiment1/`：
 
-- `rank_similarity_report.txt`：未排序/排序后通道相似度对比主报告。
-- `details/*.txt`：每个模型对/层/评分算法的逐排名明细。
-- `rank_similarity_summary.csv`：可机读汇总指标。
-- `score_rankings.csv`：每个模型/层/评分算法的排名、原通道编号与得分。
-- `scores/seed_{seed}_{method}.npz`：每个模型的通道/神经元评分（不剪枝）。
-- `visualization/sorted_channels/*.png`：按评分排序、标注编号与得分的通道特征图。
-- `visualization/similarity_maps/*.png`：排序/未排序相似度热图与对齐曲线。
-- `visualization/visualization_samples.json`：可视化样本编号与类别。
-- `baseline_metrics.csv`、`baseline_seed_*.json`、`run_config.json`：基线与配置快照。
-- `run_status.json` 和 `run.log`：实验实时进度与异常审查文件。
+- `visualization/sorted_channels/seed_{seed}_{method}.png`：每个模型每种算法一张排序通道特征图。
+- `visualization/samples/`：原始样本 PNG、`samples.json`、`samples.pt`。
+- `masks/seed_{seed}_{method}.npz`：剪枝掩码、排序、得分。
+- `models/seed_{seed}_{method}.pt`：最终模型权重与配置。
+- `scores/seed_{seed}_{method}.npz`、`score_rankings.csv`：评分与排名明细。
+- `similarity_{method}_{seedA}_vs_{seedB}.txt`：由独立脚本计算生成的相似度对比。
+- `baseline_metrics.csv`、`baseline_seed_*.json`、`run_config.json`、`run_status.json`、`run.log`：基线与运行状态。
 
 ---
 
@@ -310,12 +304,14 @@ experiment2:
 | `scoring.methods` | 本次实验启用的评分算法 |
 | `scoring.score_samples` | 用于估计剪枝评分的校准样本数 |
 | `scoring.score_batch_size` | 评分数据 batch size |
-| `visualization.sample_indices` | 用于可视化特征与相似度计算的 CIFAR-10 训练集样本编号 |
-| `visualization.model_pairs` | 要比较的模型种子对；`null` 表示全部两两组合 |
-| `visualization.layers` | 参与排序与对比的网络层 |
-| `visualization.spatial_pool` | 卷积特征图匹配前的自适应池化尺寸 |
+| `visualization.classes` | 可视化样本按哪些类别抽取（CIFAR-10 类别编号） |
+| `visualization.samples_per_class` | 每个类别抽取的样本数 |
+| `visualization.class_sample_seed` | 按类别选样的随机种子 |
+| `visualization.sample_indices` | 可选：手动指定全局样本编号，覆盖按类别选样 |
+| `visualization.layers` | 参与评分排序与出图的网络层 |
+| `visualization.spatial_pool` | 卷积通道特征图池化后的空间尺寸 |
 | `visualization.channels_per_row` | 通道特征图每行格子数 |
-| `visualization.top_fraction` | 前/后排名区间比例 |
+| `pruning.keep_ratio` | 保存掩码时保留的通道比例（`1.0` 表示不剪枝） |
 | `training.train_if_missing` | 检查点缺失时是否自动训练 |
 | `training.force_retrain` | 是否强制覆盖已有检查点重新训练 |
 
@@ -362,7 +358,7 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 python scripts/run_experiment2.py --config configs/experiment2.yaml
 ```
 
-实验一默认训练 5 个独立模型，并比较 `visualization.model_pairs` 指定的模型对（设为 `null` 则分析全部两两组合）；实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
+实验一默认训练 4 个独立模型，每个模型执行 3 种评分算法并各出一张排序通道特征图，保存掩码与最终模型；相似度在需要时用 `scripts/compute_similarity.py` 指定算法与两个种子单独计算。实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
 
 
 
@@ -452,27 +448,25 @@ outputs/
 └── experiment1/
     ├── baseline_seed_*.json
     ├── baseline_metrics.csv
-    ├── rank_similarity_report.txt
-    ├── rank_similarity_summary.csv
     ├── score_rankings.csv
+    ├── similarity_<method>_<seedA>_vs_<seedB>.txt   # 独立相似度脚本生成
     ├── run_config.json
     ├── run_status.json
     ├── run.log
-    ├── scores/
-    ├── details/
+    ├── scores/                # seed_<seed>_<method>.npz
+    ├── masks/                 # seed_<seed>_<method>.npz（排序、得分、保留掩码）
+    ├── models/                # seed_<seed>_<method>.pt（最终模型权重）
     └── visualization/
-        ├── visualization_samples.json
-        ├── sorted_channels/
-        └── similarity_maps/
+        ├── sorted_channels/   # seed_<seed>_<method>.png（每模型每算法一张）
+        └── samples/           # 原始样本 PNG、samples.json、samples.pt
 ```
 
 建议分析顺序：
 
 1. 先看 `baseline_metrics.csv`，确认独立训练的模型都完成了训练，基线准确率没有明显异常。
-2. 查看 `visualization/sorted_channels/`，观察按剪枝评分排序后每个通道编号、得分和特征图。
-3. 阅读 `rank_similarity_report.txt` 的汇总表，比较未排序与排序后的平均通道相似度、差值与相对提升。
-4. 查看 `visualization/similarity_maps/` 中的排序/未排序热图与对齐曲线，观察高相似度是否沿排序对角线集中。
-5. 需要逐通道核对时查看 `details/*.txt` 与 `score_rankings.csv`。
+2. 查看 `visualization/samples/`，确认按类别抽取的原始样本图片与编号。
+3. 查看 `visualization/sorted_channels/`，比较同一模型在不同剪枝评分算法下按评分排序的通道特征图、编号与得分。
+4. 需要量化排序前后特征相似度时，运行 `python scripts/compute_similarity.py --method <算法> --seed-a <种子> --seed-b <种子>`。
 
 ### 7.2 实验二
 
@@ -504,7 +498,7 @@ outputs/
 
 1. **HRank 只用于卷积层。** HRank 的矩阵秩定义针对二维空间特征图，不直接用于 FC 神经元向量。
 2. **Group Fisher 是当前网络的通道门控特化实现。** 对当前串行 AlexCifarNet，每个输出滤波器/神经元作为一个门控组；不应将它描述成完整复现原论文在复杂计算图上的所有分组机制。
-3. **匈牙利匹配只是上界参考。** 它寻找全局一对一相似度最大匹配，不等于独立评分排序；实验一报告未排序、按评分排序与匈牙利匹配三种结果，避免用最优排列误证评分排序有效。
+3. **排序前后相似度由独立脚本计算。** 实验一本身只输出排序通道特征图、剪枝掩码和最终模型；`scripts/compute_similarity.py` 用余弦相似度给出排序前/排序后两个指标，避免把模型对比较耦合进训练与可视化流程。
 4. **LRN 会跨通道耦合。** AlexCifarNet 的卷积输出后存在 Local Response Normalization。物理删除通道会改变保留通道的归一化上下文，因此卷积层剪枝精度变化不仅来自权重转移。默认先分析 Conv2、FC1、FC2，Conv1 作为独立消融。
 5. **激活重构属于局部线性近似。** 重构系数在独立的匹配/重构样本上估计，再转移后续层权重。经过激活函数和 LRN 等非线性操作后，不保证网络输出严格不变。
 6. **参数加权平均是启发式基线。** 它用于验证按评分加权合并参数的想法，并非保持函数等价的严格合并规则。
@@ -529,7 +523,8 @@ pytest -q
 - Taylor、Group Fisher 评分向量维度。
 - HRank 卷积层评分输出。
 - GPU 选择策略与实验运行状态文件写入。
-- 实验一按评分降序排序、未排序/排序相似度统计与 txt 报告生成。
+- 实验一按类别选样、按评分降序排序、剪枝掩码生成与多层级联通道特征图绘制。
+- 独立相似度脚本的排序前/排序后余弦相似度计算。
 
 GitHub Actions 会在向 `main` 推送或提交 Pull Request 时自动运行 CPU 冒烟测试。测试通过与否请以仓库 Actions 页面中的实际运行状态为准。
 

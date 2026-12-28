@@ -71,6 +71,76 @@ def plot_channel_atlas(channel_features, order, scores, path: str, title: str,
     plt.close(fig)
 
 
+def plot_multi_layer_channel_atlas(layer_specs, path: str, title: str):
+    """把同一模型同一评分算法下所有层的排序通道特征图绘制到一张图上。
+
+    layer_specs: 列表，每项为 dict(layer, features, order, scores, channels_per_row)；
+    features 按原始通道编号索引，为 [H, W] 特征图或 [观测数] 激活序列。
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blocks = []
+    for spec in layer_specs:
+        scores = np.asarray(spec["scores"], dtype=np.float64)
+        order = np.asarray(spec["order"], dtype=np.int64)
+        features = list(spec["features"])
+        cols = max(1, min(int(spec.get("channels_per_row", 16)), len(features)))
+        rows = (len(features) + cols - 1) // cols
+        items = []
+        for channel_id in order:
+            item = np.asarray(features[int(channel_id)], dtype=np.float64)
+            if item.ndim == 0:
+                item = np.asarray([float(item)])
+            items.append(item)
+        vmin = min(float(np.min(item)) for item in items)
+        vmax = max(float(np.max(item)) for item in items)
+        if vmax <= vmin:
+            vmax = vmin + 1e-6
+        blocks.append({
+            "layer": spec["layer"], "scores": scores, "order": order,
+            "items": items, "cols": cols, "rows": rows,
+            "vmin": vmin, "vmax": vmax,
+        })
+    max_cols = max(block["cols"] for block in blocks)
+    total_rows = sum(block["rows"] for block in blocks) + len(blocks) - 1
+    fig, axes = plt.subplots(
+        total_rows, max_cols,
+        figsize=(max(12.0, max_cols * 1.35), max(4.0, total_rows * 1.85)),
+        squeeze=False,
+    )
+    row_cursor = 0
+    for block_index, block in enumerate(blocks):
+        if block_index > 0:
+            for ax in axes[row_cursor]:
+                ax.set_axis_off()
+            row_cursor += 1
+        order = block["order"]
+        scores = block["scores"]
+        items = block["items"]
+        for rank, channel_id in enumerate(order):
+            ax = axes[row_cursor + rank // block["cols"], rank % block["cols"]]
+            item = items[rank]
+            display = item.reshape(1, -1) if item.ndim == 1 else item
+            ax.imshow(display, aspect="auto", interpolation="nearest",
+                      cmap="magma", vmin=block["vmin"], vmax=block["vmax"])
+            ax.set_title(f"r{rank} #{int(channel_id)}\nscore={scores[int(channel_id)]:.4f}",
+                         fontsize=6.0, pad=2)
+            ax.set_xticks([])
+            ax.set_yticks([])
+        # 在每个层区块首行左侧标注层名。
+        first_ax = axes[row_cursor, 0]
+        first_ax.text(-0.18, 0.5, block["layer"], transform=first_ax.transAxes,
+                      rotation=90, va="center", ha="center", fontsize=10, fontweight="bold")
+        for unused_rank in range(len(order), block["rows"] * block["cols"]):
+            ax = axes[row_cursor + unused_rank // block["cols"], unused_rank % block["cols"]]
+            ax.set_axis_off()
+        row_cursor += block["rows"]
+    fig.suptitle(title, y=0.998, fontsize=12)
+    fig.tight_layout(rect=(0.02, 0, 1, 0.992))
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def plot_ordered_similarity(similarity, row_order, row_scores, col_order, col_scores,
                             path: str, title: str, xlabel: str, ylabel: str,
                             max_tick_labels: int = 64):

@@ -39,10 +39,13 @@ scoring:
   score_samples: 20
   score_batch_size: 16
 
+pruning:
+  keep_ratio: 1.0
+
 visualization:
-  sample_indices: [7727, 21971, 35069, 28157]
-  model_pairs: [[1, 2]]
+  classes: [0, 1, 2, 3]
+  samples_per_class: 1
+  class_sample_seed: 101
   layers: [conv1, conv2, fc1, fc2]
   spatial_pool: 4
   channels_per_row: 16
-  top_fraction: 0.2
