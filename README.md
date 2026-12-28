@@ -140,15 +140,15 @@ python scripts/run_barrier_comparison.py --output-dir outputs --device cuda:1
 
 结果保存在 `outputs/experiment1/barrier_comparison/`：`barrier_summary.txt/.csv`（均值、标准差、标准误差、逐对明细）、`barrier_pairs.csv`、`barrier_details.json`（逐 α 准确率与屏障）、`cifar10_test_cache.pt`。
 
-#### 3.4.3 单样本激活绝对值排序的插值屏障
+#### 3.4.3 激活绝对值排序的全测试集插值屏障（多组测量）
 
-`scripts/run_single_sample_activation_barrier.py` 对每类别第一个样本（共 10 个）分别用**该同一个样本**的各层 ReLU 激活逐通道绝对值均值 `|a_c|` 降序排序，并只在该样本上计算 15 点插值的正确率、logit 余量与准确率屏障（与排序前直接插值对比）：
+`scripts/run_activation_sorted_test_barrier.py` 以每类别第一个样本（共 10 组）作为排序依据：两模型对同一组样本前向，按各层 ReLU 激活逐通道绝对值均值 `|a_c|` 降序排序并同步重排权重；随后在 **CIFAR-10 全部 10000 张测试集**上评估 6 组模型配对 × 15 个 α 的插值准确率与屏障。10 组 × 6 对共 60 次测量给出平均屏障、标准差与标准误差，与排序前直接插值对比：
 
 ```bash
-python scripts/run_single_sample_activation_barrier.py --output-dir outputs --device cuda:1
+python scripts/run_activation_sorted_test_barrier.py --output-dir outputs --device cuda:1
 ```
 
-结果写入 `outputs/experiment1/single_sample_activation_barrier/`。注意排序依据使用了被评估样本本身，因此收益属于同一样本内的对齐现象，不能外推为全测试集泛化提升。
+结果写入 `outputs/experiment1/activation_sorted_test_barrier/`。若需单样本（0/1 正确率与 logit 余量）视角，可另运行 `scripts/run_single_sample_activation_barrier.py`。
 
 ### 3.5 单独计算排序前/排序后余弦相似度
 
