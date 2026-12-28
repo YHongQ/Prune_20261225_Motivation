@@ -130,6 +130,16 @@ python scripts/run_source_aligned_scoring.py --output-dir outputs --device cuda:
 
 输出目录为 `visualization/corrected_channels_per_sample/`；旧评分与掩码备份于 `scores_legacy/`、`masks_legacy/`。
 
+#### 3.4.2 线性模型连通性：准确率屏障对比
+
+参考 `2026-12_prune/barrier.py`，用 CIFAR-10 全部 10000 张测试集评估 4 个独立模型两两组合（6 对）的权重插值屏障：`barrier = max_α clip(1 - acc(α)/(α·acc_A + (1-α)·acc_B), 0, 1)`（15 个 α 点）。排序前直接插值；排序后按各算法每层的评分降序同步重排生成层输出与消费层输入，再插值，端点准确率保持不变。
+
+```bash
+python scripts/run_barrier_comparison.py --output-dir outputs --device cuda:1
+```
+
+结果保存在 `outputs/experiment1/barrier_comparison/`：`barrier_summary.txt/.csv`（均值、标准差、标准误差、逐对明细）、`barrier_pairs.csv`、`barrier_details.json`（逐 α 准确率与屏障）、`cifar10_test_cache.pt`。
+
 ### 3.5 单独计算排序前/排序后余弦相似度
 
 ```bash
