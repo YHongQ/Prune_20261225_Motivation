@@ -4,8 +4,8 @@
 
 本仓库实现两项可以分别启动、分别配置的观察实验：
 
-1. **实验一：跨模型重要性评分一致性分析（Cross-Model Importance Consistency）**  
-   独立初始化并训练多个 AlexCifarNet，使用 Taylor、HRank、Group Fisher 估计通道/神经元重要性，再通过激活相似度和匈牙利算法匹配不同模型中的功能分支，分析高、低重要性分支是否具有不同程度的跨模型一致性。
+1. **实验一：剪枝评分排序下的特征相似度对齐验证（Score-Ranked Channel Alignment）**  
+   独立初始化并训练多个 AlexCifarNet，训练完成后只计算每层的剪枝重要性评分、**不做任何剪枝**；将两个模型的通道各自按评分独立排序，绘制标注「原通道编号 + 得分」的通道特征图，并在 txt 报告中对比未排序与排序后的通道特征相似度。
 2. **实验二：直接剪枝与冗余分支合并对比（Redundancy-Aware Structured Pruning）**  
    在同一个训练完成的模型内，选择重要性较低的通道/神经元，比较直接删除、重要性加权参数合并、激活重构合并以及随机合并对模型准确率和特征表示的影响。
 
@@ -71,7 +71,7 @@ Windows 环境激活虚拟环境的命令：
 
 ---
 
-## 3. 实验一：跨模型重要性评分一致性
+## 3. 实验一：剪枝评分排序下的特征相似度对齐验证
 
 ### 3.1 启动命令
 
@@ -79,11 +79,13 @@ Windows 环境激活虚拟环境的命令：
 python scripts/run_experiment1.py --config configs/experiment1.yaml
 ```
 
-默认使用五个随机种子：11、22、33、44、55。每个模型独立初始化、独立训练，网络结构、训练数据拆分和训练超参数保持一致。所有模型的检查点保存在 `outputs/checkpoints/`。
+默认使用随机种子 11、22、33、44、55 独立初始化并训练 AlexCifarNet，网络结构、训练数据拆分和训练超参数保持一致；默认只比较模型对 `[11, 22]`。检查点保存在 `outputs/checkpoints/`，不存在时若 `training.train_if_missing=true` 会自动训练，`training.force_retrain=true` 则覆盖重训。
 
-如果检查点不存在，且 `experiment1.train_if_missing=true`，脚本会自动训练模型。若希望覆盖已经存在的检查点并重新训练，可将 `experiment1.force_retrain` 设置为 `true`。
+训练完成后**不进行剪枝**，只对每层计算剪枝重要性评分，并按评分排序观察通道特征是否可对齐。
 
 ### 3.2 评分算法
+
+配置文件中 `scoring.available_methods` 列出可选算法，`scoring.methods` 指定本次启用算法：
 
 | 算法 | 主要依据 | 本项目中的评分解释 | 适用层 |
 |---|---|---|---|
@@ -100,66 +102,63 @@ dL/dm_c = sum_spatial(a_c * dL/da_c)
 Taylor(c) = mean_n |dL_n/dm_c|
 ```
 
-其中卷积通道在空间维度求和，全连接层则分别计算每个神经元的门控梯度。
+Group Fisher 使用 `Fisher(c) = mean_n (dL_n/dm_c)^2`。对于当前串行 AlexCifarNet，本实现采用每个输出滤波器/神经元作为一个门控组的特化估计，**不是对 Group Fisher 原论文中所有图分组构造与资源归一化细节的完整复现**。
 
-Group Fisher 使用：
+### 3.3 排序与特征通道图
 
-```
-Fisher(c) = mean_n (dL_n/dm_c)^2
-```
+1. 在 `visualization.sample_indices` 指定的 CIFAR-10 训练样本上提取各模型每层通道的激活（`PROBE_MODULES`，卷积层池化/LRN 之后、FC 层 ReLU 之后）。
+2. 对每个模型、每层，按剪枝评分从高到低独立排列全部通道（同分按原通道编号升序打破平局），生成**通道特征图**：
+   - 卷积层：每个格子是该通道的特征图，统一色彩范围。
+   - 全连接层：每个格子是该神经元在全部可视化样本上的激活序列。
+   - 每个格子标注 `r{排名} #{原通道编号}` 与 `score={剪枝评分}`。
+3. 两个模型各自独立排序后，将相似度矩阵按相同排名重排，得到排序后的特征相似度热图；同时保留原始编号顺序的未排序热图与对齐曲线作为对照。
 
-对于当前串行 AlexCifarNet，本实现采用每个输出滤波器/神经元作为一个门控组的特化估计。它适合当前网络结构的观察实验，但**不是对 Group Fisher 原论文中所有图分组构造、资源归一化和复杂网络处理细节的完整复现**。相关边界见第 7 节。
+### 3.4 未排序 vs 排序后的相似度计算
 
-### 3.3 跨模型通道/神经元匹配
+对同一层的相似度矩阵 `S[i, j] = cosine(channel_A_i, channel_B_j)`：
 
-对同一个匹配集样本，分别提取两个独立模型对应层的激活：
+- **未排序**：直接按原始编号对齐第 `i` 个通道，取对角线 `S[i, i]`。
+- **按评分排序**：设 `orderA`、`orderB` 为两模型按评分降序的通道编号序列，取 `S[orderA[k], orderB[k]]`。
+- **匈牙利匹配**（上界参考）：全局一对一最大总相似度匹配，用于判断独立评分排序距离最优排列还有多远。
 
-1. 卷积层：将同一通道在多个样本上的特征图进行自适应空间池化，再拼接为通道向量。
-2. 全连接层：将同一神经元在多个样本上的激活拼接为神经元向量。
-3. 计算模型 A 与模型 B 所有分支之间的余弦相似度，得到通道/神经元相似度矩阵。
-4. 使用匈牙利算法求解一对一最大总相似度匹配。
-5. 在映射关系上比较两个模型的重要性评分与激活相似度。
+`rank_similarity_report.txt` 输出汇总表与逐项统计（均值、标准差、中位数、最小/最大值、前 20%/后 20% 排名位置均值、高于矩阵均值的比例、排序减未排序的差值与相对提升、同索引评分 Spearman）；`details/*.txt` 给出每个排名的原通道编号、双方得分及排序/未排序余弦。
 
-这里不能只比较两个模型中相同的通道索引。例如模型 A 的通道 3 可能对应模型 B 的通道 27。
-
-### 3.4 主要评价指标
-
-| 指标 | 含义 | 研究目的 |
-|---|---|---|
-| Spearman | 匹配后两个模型的评分排序相关系数 | 判断重要性排序是否跨模型一致 |
-| Top-k overlap | 两模型中高评分分支的匹配重合比例 | 判断高重要性分支是否稳定 |
-| Bottom-k overlap | 两模型中低评分分支的匹配重合比例 | 判断低重要性分支是否稳定 |
-| Matched cosine | 匹配分支之间的平均激活余弦相似度 | 判断功能激活是否相似 |
-| High/Middle/Low importance cosine | 按匹配评分区间统计的激活相似度 | 检验高低重要性分支的功能一致性差异 |
-
-同时提供随机排列映射对照，辅助判断匈牙利匹配是否明显优于随机映射。
-
-### 3.5 默认样本规模
-
-`scoring.sample_sizes` 默认配置为：
+### 3.5 默认可视化样本与配置
 
 ```yaml
+dataset:
+  name: cifar10
+  train_samples: 45000
+  score_samples: 500          # 评分校准样本数
+model:
+  name: alexcifarnet
+training:
+  seeds: [11, 22, 33, 44, 55]
 scoring:
+  available_methods: [taylor, hrank, group_fisher]
   methods: [taylor, hrank, group_fisher]
-  sample_sizes: [10, 50, 100, 250, 500]
-  main_sample_count: 500
+  score_samples: 500
+visualization:
+  sample_indices: [7727, 21971, 35069, 28157]  # 可视化样本（CIFAR-10 训练集全局编号）
+  model_pairs: [[11, 22]]                       # null 表示全部两两组合
 ```
 
-可用于分析小批次评分是否稳定，以及样本数量增加后跨模型评分排序是否更一致。
+`sample_indices` 中的默认编号来自类别均衡的 held-out 划分，未参与模型训练与评分校准；可按需替换为任意 CIFAR-10 训练集样本编号。
 
 ### 3.6 主要输出
 
 结果保存在 `outputs/experiment1/`：
 
-- `baseline_metrics.csv`：各独立模型在测试集上的基线表现。
-- `pair_metrics.csv`：每个模型对、层、评分方法和评分样本数对应的指标。
-- `aggregate_metrics.csv`：按层、评分方法和评分样本数量汇总的均值与标准差。
-- `scores/`：每个模型、算法、样本数对应的重要性评分（NPZ）。
-- `matching/`：模型对/网络层的相似度热图和评分散点图。
-- `plots/`：评分样本规模变化下的 Spearman 稳定性图。
-- `run_config.json`：本次运行的配置快照。
+- `rank_similarity_report.txt`：未排序/排序后通道相似度对比主报告。
+- `details/*.txt`：每个模型对/层/评分算法的逐排名明细。
+- `rank_similarity_summary.csv`：可机读汇总指标。
+- `score_rankings.csv`：每个模型/层/评分算法的排名、原通道编号与得分。
+- `scores/seed_{seed}_{method}.npz`：每个模型的通道/神经元评分（不剪枝）。
+- `visualization/sorted_channels/*.png`：按评分排序、标注编号与得分的通道特征图。
+- `visualization/similarity_maps/*.png`：排序/未排序相似度热图与对齐曲线。
+- `visualization/visualization_samples.json`：可视化样本编号与类别。
+- `baseline_metrics.csv`、`baseline_seed_*.json`、`run_config.json`：基线与配置快照。
 - `run_status.json` 和 `run.log`：实验实时进度与异常审查文件。
-- `matching/activations_seed_*.npz`：跨模型匹配所需的缓存激活，可供重启后复用。
 
 ---
 
@@ -287,15 +286,16 @@ experiment2:
 |---|---|
 | `device` | GPU 设备，只支持 CUDA，例如 `cuda:1` 或 `cuda:0`；不可用时会直接报错，不会回退 CPU |
 | `output_dir` | 实验结果根目录 |
-| `data.root` | CIFAR-10 数据集缓存目录 |
-| `data.download` | 数据不存在时是否允许下载 |
-| `data.split_seed` | 训练集、评分集和匹配集拆分随机种子 |
-| `data.train_samples` | 模型训练样本数 |
-| `data.score_samples` | 评分校准池样本总数 |
-| `data.match_samples` | 匹配/重构池样本总数 |
-| `data.batch_size` | 模型训练 batch size |
-| `data.score_batch_size` | 评分数据 batch size |
-| `data.match_batch_size` | 激活匹配/重构数据 batch size |
+| `dataset.name` | 数据集名称（`cifar10`） |
+| `dataset.root` | CIFAR-10 数据集缓存目录 |
+| `dataset.download` | 数据不存在时是否允许下载 |
+| `dataset.split_seed` | 训练集、评分集和匹配集拆分随机种子 |
+| `dataset.train_samples` | 模型训练样本数 |
+| `dataset.score_samples` | 评分校准池样本总数 |
+| `dataset.match_samples` | 匹配/重构池样本总数 |
+| `dataset.batch_size` | 模型训练 batch size |
+| `data.*` | 实验二沿用旧键名 `data`，含义同上 |
+| `model.name` / `model.num_classes` | 模型结构名称与类别数 |
 | `training.epochs` | 模型训练轮数 |
 | `training.lr` | SGD 初始学习率 |
 | `training.momentum` | SGD momentum |
@@ -306,14 +306,18 @@ experiment2:
 
 | 配置字段 | 作用 |
 |---|---|
-| `scoring.methods` | 要执行的评分算法 |
-| `scoring.sample_sizes` | 不同评分估计样本数量 |
-| `scoring.main_sample_count` | 用于主要评分散点图的样本数量 |
-| `experiment1.match_max_samples` | 激活匹配使用的样本数 |
-| `experiment1.spatial_pool` | 卷积特征图匹配前的自适应池化尺寸 |
-| `experiment1.top_fraction` | Top-k/Bottom-k 比例 |
-| `experiment1.train_if_missing` | 检查点缺失时是否自动训练 |
-| `experiment1.force_retrain` | 是否强制覆盖已有检查点重新训练 |
+| `scoring.available_methods` | 可选的剪枝评分算法列表（文档与校验） |
+| `scoring.methods` | 本次实验启用的评分算法 |
+| `scoring.score_samples` | 用于估计剪枝评分的校准样本数 |
+| `scoring.score_batch_size` | 评分数据 batch size |
+| `visualization.sample_indices` | 用于可视化特征与相似度计算的 CIFAR-10 训练集样本编号 |
+| `visualization.model_pairs` | 要比较的模型种子对；`null` 表示全部两两组合 |
+| `visualization.layers` | 参与排序与对比的网络层 |
+| `visualization.spatial_pool` | 卷积特征图匹配前的自适应池化尺寸 |
+| `visualization.channels_per_row` | 通道特征图每行格子数 |
+| `visualization.top_fraction` | 前/后排名区间比例 |
+| `training.train_if_missing` | 检查点缺失时是否自动训练 |
+| `training.force_retrain` | 是否强制覆盖已有检查点重新训练 |
 
 ### 5.3 实验二配置
 
@@ -358,7 +362,7 @@ python scripts/run_experiment1.py --config configs/experiment1.yaml
 python scripts/run_experiment2.py --config configs/experiment2.yaml
 ```
 
-实验一默认训练 5 个模型，并对模型两两组合进行分析；实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
+实验一默认训练 5 个独立模型，并比较 `visualization.model_pairs` 指定的模型对（设为 `null` 则分析全部两两组合）；实验二默认使用一个模型 seed，扫描多个评分算法、层、剪枝比例和合并方法。正式实验会产生较多计算开销，建议先在副本 YAML 中减少参数组合试跑，再运行完整配置。
 
 
 
@@ -448,21 +452,27 @@ outputs/
 └── experiment1/
     ├── baseline_seed_*.json
     ├── baseline_metrics.csv
-    ├── pair_metrics.csv
-    ├── aggregate_metrics.csv
+    ├── rank_similarity_report.txt
+    ├── rank_similarity_summary.csv
+    ├── score_rankings.csv
     ├── run_config.json
+    ├── run_status.json
+    ├── run.log
     ├── scores/
-    ├── matching/
-    └── plots/
+    ├── details/
+    └── visualization/
+        ├── visualization_samples.json
+        ├── sorted_channels/
+        └── similarity_maps/
 ```
 
 建议分析顺序：
 
-1. 先看 `baseline_metrics.csv`，确认不同随机种子的模型都完成了训练，基线准确率没有明显异常。
-2. 查看 `matching/` 中的相似度矩阵，观察匹配结构是否合理，以及相似度是否存在明显的强弱差异。
-3. 查看 `pair_metrics.csv` 中每个模型对的指标，避免只看汇总均值。
-4. 查看 `aggregate_metrics.csv`，比较不同评分算法、不同层和不同校准样本量下的结果。
-5. 查看 `plots/`，分析评分样本数量对 Spearman 相关性的影响。
+1. 先看 `baseline_metrics.csv`，确认独立训练的模型都完成了训练，基线准确率没有明显异常。
+2. 查看 `visualization/sorted_channels/`，观察按剪枝评分排序后每个通道编号、得分和特征图。
+3. 阅读 `rank_similarity_report.txt` 的汇总表，比较未排序与排序后的平均通道相似度、差值与相对提升。
+4. 查看 `visualization/similarity_maps/` 中的排序/未排序热图与对齐曲线，观察高相似度是否沿排序对角线集中。
+5. 需要逐通道核对时查看 `details/*.txt` 与 `score_rankings.csv`。
 
 ### 7.2 实验二
 
@@ -494,7 +504,7 @@ outputs/
 
 1. **HRank 只用于卷积层。** HRank 的矩阵秩定义针对二维空间特征图，不直接用于 FC 神经元向量。
 2. **Group Fisher 是当前网络的通道门控特化实现。** 对当前串行 AlexCifarNet，每个输出滤波器/神经元作为一个门控组；不应将它描述成完整复现原论文在复杂计算图上的所有分组机制。
-3. **匈牙利匹配不等于语义完全相同。** 它寻找的是全局一对一相似度最大匹配。应报告完整相似矩阵和相似度分布，不能只用一个匹配索引证明通道语义一致。
+3. **匈牙利匹配只是上界参考。** 它寻找全局一对一相似度最大匹配，不等于独立评分排序；实验一报告未排序、按评分排序与匈牙利匹配三种结果，避免用最优排列误证评分排序有效。
 4. **LRN 会跨通道耦合。** AlexCifarNet 的卷积输出后存在 Local Response Normalization。物理删除通道会改变保留通道的归一化上下文，因此卷积层剪枝精度变化不仅来自权重转移。默认先分析 Conv2、FC1、FC2，Conv1 作为独立消融。
 5. **激活重构属于局部线性近似。** 重构系数在独立的匹配/重构样本上估计，再转移后续层权重。经过激活函数和 LRN 等非线性操作后，不保证网络输出严格不变。
 6. **参数加权平均是启发式基线。** 它用于验证按评分加权合并参数的想法，并非保持函数等价的严格合并规则。
@@ -519,6 +529,7 @@ pytest -q
 - Taylor、Group Fisher 评分向量维度。
 - HRank 卷积层评分输出。
 - GPU 选择策略与实验运行状态文件写入。
+- 实验一按评分降序排序、未排序/排序相似度统计与 txt 报告生成。
 
 GitHub Actions 会在向 `main` 推送或提交 Pull Request 时自动运行 CPU 冒烟测试。测试通过与否请以仓库 Actions 页面中的实际运行状态为准。
 

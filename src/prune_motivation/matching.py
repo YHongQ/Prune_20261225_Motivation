@@ -10,6 +10,20 @@ from scipy.stats import rankdata, spearmanr
 from .model import PROBE_MODULES
 
 
+def activation_to_channel_vectors(activation: torch.Tensor,
+                                  spatial_pool: int = 4) -> np.ndarray:
+    """将 [N, C, H, W] 或 [N, C] 激活转为 [C, 观测数] 的通道特征向量。"""
+    if activation.ndim == 4:
+        if spatial_pool and spatial_pool > 0:
+            activation = F.adaptive_avg_pool2d(
+                activation, output_size=(spatial_pool, spatial_pool)
+            )
+        vectors = activation.permute(1, 0, 2, 3).reshape(activation.size(1), -1)
+    else:
+        vectors = activation.transpose(0, 1).reshape(activation.size(1), -1)
+    return vectors.float().cpu().numpy()
+
+
 @torch.no_grad()
 def extract_activation_vectors(model, loader, device: torch.device,
                                max_samples: int = None,
@@ -39,15 +53,9 @@ def extract_activation_vectors(model, loader, device: torch.device,
             captures.clear()
             _ = model(images.to(device))
             for name, activation in captures.items():
-                if activation.ndim == 4:
-                    if spatial_pool and spatial_pool > 0:
-                        activation = F.adaptive_avg_pool2d(
-                            activation, output_size=(spatial_pool, spatial_pool)
-                        )
-                    vectors = activation.permute(1, 0, 2, 3).reshape(activation.size(1), -1)
-                else:
-                    vectors = activation.transpose(0, 1).reshape(activation.size(1), -1)
-                chunks[name].append(vectors.float().cpu().numpy())
+                chunks[name].append(
+                    activation_to_channel_vectors(activation, spatial_pool)
+                )
             seen += int(images.size(0))
     finally:
         for handle in handles:

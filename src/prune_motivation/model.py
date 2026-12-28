@@ -71,8 +71,24 @@ PRODUCER_MODULES: Dict[str, str] = {
 SUPPORTED_LAYERS = tuple(IMPORTANCE_MODULES.keys())
 
 
+MODEL_REGISTRY = {
+    "alexcifarnet": lambda num_classes=10: AlexCifarNet(num_classes=num_classes),
+}
+
+
 def build_model(num_classes: int = 10) -> AlexCifarNet:
     return AlexCifarNet(num_classes=num_classes)
+
+
+def build_configured_model(model_config: dict = None) -> AlexCifarNet:
+    """根据配置文件中的 model 字段构建模型。"""
+    config = dict(model_config or {})
+    name = str(config.get("name", "alexcifarnet")).lower()
+    if name not in MODEL_REGISTRY:
+        raise ValueError(
+            f"Unknown model {name!r}; available models: {tuple(MODEL_REGISTRY)}."
+        )
+    return MODEL_REGISTRY[name](num_classes=int(config.get("num_classes", 10)))
 
 
 def count_parameters(model: nn.Module) -> int:

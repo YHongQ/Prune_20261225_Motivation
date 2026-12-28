@@ -1,15 +1,18 @@
-# 实验一：跨模型剪枝重要性一致性分析
-# 默认使用第二张 GPU；若 cuda:1 负载较高，可改成 cuda:0。
+# 实验一：独立训练模型的剪枝评分排序与特征相似度对齐验证
+# 只计算每层剪枝评分，不做任何剪枝；按评分独立排序通道后比较特征相似度。
+# 默认使用第二张 GPU；若 cuda:1 负载较高，可改成 cuda:0 或使用 --device 覆盖。
+
 device: cuda:1
 output_dir: ./outputs
 
-data:
+dataset:
+  name: cifar10
   # 服务器上已下载好的 CIFAR-10 数据目录（目录内应包含 cifar-10-batches-py）。
   root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
   download: false
   split_seed: 20261225
   train_samples: 45000
-  score_samples: 500
+  score_samples: 500          # 用于估计剪枝评分的校准样本数
   match_samples: 500
   batch_size: 128
   score_batch_size: 64
@@ -18,8 +21,12 @@ data:
   num_workers: 4
   pin_memory: true
 
+model:
+  name: alexcifarnet          # 可选模型：alexcifarnet
+  num_classes: 10
+
 training:
-  seeds: [11, 22, 33, 44, 55]
+  seeds: [11, 22, 33, 44, 55] # 独立初始化并训练的模型随机种子
   epochs: 100
   lr: 0.01
   momentum: 0.9
@@ -28,15 +35,21 @@ training:
   resume_from_checkpoint: true
   checkpoint_every_epochs: 1
   log_every_steps: 50
+  train_if_missing: true      # 检查点不存在时自动训练
+  force_retrain: false        # 为 true 时覆盖已有检查点重新训练
 
 scoring:
-  methods: [taylor, hrank, group_fisher]
-  sample_sizes: [10, 50, 100, 250, 500]
-  main_sample_count: 500
+  available_methods: [taylor, hrank, group_fisher]  # 可选的剪枝评分算法
+  methods: [taylor, hrank, group_fisher]            # 本次实验启用的评分算法
+  score_samples: 500          # 评分校准样本数（不超过 dataset 中 score 池大小）
+  score_batch_size: 64
 
-experiment1:
-  train_if_missing: true
-  force_retrain: false
-  match_max_samples: 500
-  spatial_pool: 4
-  top_fraction: 0.20
+visualization:
+  # 用于提取可视化特征与计算通道相似度的样本（CIFAR-10 官方训练集全局编号）。
+  # 默认 4 张来自 held-out match 划分、类别均衡的样本；可自由增删编号。
+  sample_indices: [7727, 21971, 35069, 28157]
+  model_pairs: [[11, 22]]     # 要比较的模型对；设为 null 则对 seeds 做全部两两组合
+  layers: [conv1, conv2, fc1, fc2]
+  spatial_pool: 4             # 卷积通道特征图池化后的空间尺寸
+  channels_per_row: 16        # 通道特征图中每行排列的通道数
+  top_fraction: 0.2           # 统计前/后 20% 排名位置的相似度

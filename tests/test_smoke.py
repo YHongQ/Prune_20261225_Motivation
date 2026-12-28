@@ -3,8 +3,15 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from prune_motivation.matching import cosine_similarity_matrix
 from prune_motivation.merging import structurally_prune
 from prune_motivation.model import AlexCifarNet, SUPPORTED_LAYERS, count_parameters
+from prune_motivation.plotting import plot_channel_atlas, plot_ordered_similarity
+from prune_motivation.rank_alignment import (
+    compare_rankings,
+    rank_channels_descending,
+    write_reports,
+)
 from prune_motivation.scoring import estimate_importance
 from prune_motivation.utils import RunMonitor, resolve_device
 
@@ -122,3 +129,60 @@ def test_run_monitor_persists_status_and_log(tmp_path):
     assert status["status"] == "completed"
     assert status["device"] == "cuda:1"
     assert "checkpoint saved" in log
+
+
+def test_rank_channels_descending_with_ties():
+    scores = np.array([0.2, 0.9, 0.9, 0.1])
+    order, ranks, sorted_scores = rank_channels_descending(scores)
+    assert order.tolist() == [1, 2, 0, 3]
+    assert ranks.tolist() == [2, 0, 1, 3]
+    assert sorted_scores.tolist() == [0.9, 0.9, 0.2, 0.1]
+
+
+def test_compare_rankings_and_report_files(tmp_path):
+    rng = np.random.default_rng(123)
+    n = 12
+    # 两个模型的评分顺序相同，但通道编号被独立置换；同排名通道共享特征向量。
+    shared = rng.normal(size=(n, 8))
+    perm_a = rng.permutation(n)
+    perm_b = rng.permutation(n)
+    vectors_a = np.empty_like(shared)
+    vectors_b = np.empty_like(shared)
+    vectors_a[perm_a] = shared
+    vectors_b[perm_b] = shared
+    scores_a = np.empty(n)
+    scores_b = np.empty(n)
+    scores_a[perm_a] = np.linspace(0.1, 1.0, n)[::-1]
+    scores_b[perm_b] = np.linspace(0.1, 1.0, n)[::-1]
+    similarity = cosine_similarity_matrix(vectors_a, vectors_b)
+
+    comparison = compare_rankings(similarity, scores_a, scores_b)
+    assert comparison["order_a"].tolist() == perm_a.tolist()
+    assert comparison["order_b"].tolist() == perm_b.tolist()
+    assert np.allclose(comparison["sorted_cosines"], 1.0, atol=1e-10)
+    assert comparison["sorted"]["mean_cosine"] > comparison["unsorted"]["mean_cosine"]
+
+    record = {"seed_a": 11, "seed_b": 22, "layer": "conv1",
+              "method": "taylor", "comparison": comparison}
+    paths = write_reports(str(tmp_path), [record], ["测试上下文"])
+    report = open(paths["report"], encoding="utf-8").read()
+    assert "未排序" in report and "按剪枝评分独立排序" in report
+    assert (tmp_path / "details" / "11_vs_22_conv1_taylor.txt").is_file()
+    assert (tmp_path / "rank_similarity_summary.csv").is_file()
+
+
+def test_channel_atlas_and_ordered_similarity_plots(tmp_path):
+    scores = np.linspace(0.0, 1.0, 8)
+    order, _, _ = rank_channels_descending(scores)
+    features = np.arange(8 * 4 * 4, dtype=float).reshape(8, 4, 4)
+    atlas_path = tmp_path / "atlas.png"
+    plot_channel_atlas(features, order, scores, str(atlas_path), "test atlas")
+    assert atlas_path.is_file() and atlas_path.stat().st_size > 0
+
+    similarity = np.eye(8)
+    sim_path = tmp_path / "similarity.png"
+    plot_ordered_similarity(
+        similarity, order, scores, order, scores, str(sim_path),
+        "test similarity", "B", "A",
+    )
+    assert sim_path.is_file() and sim_path.stat().st_size > 0

@@ -1,7 +1,9 @@
 # 小规模 GPU 流水线检查配置；仍要求 CUDA，不会回退到 CPU。
 device: cuda:1
 output_dir: ./outputs_quick
-data:
+
+dataset:
+  name: cifar10
   root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
   download: false
   split_seed: 101
@@ -14,6 +16,11 @@ data:
   test_batch_size: 128
   num_workers: 2
   pin_memory: true
+
+model:
+  name: alexcifarnet
+  num_classes: 10
+
 training:
   seeds: [1, 2]
   epochs: 1
@@ -23,13 +30,19 @@ training:
   resume_from_checkpoint: true
   checkpoint_every_epochs: 1
   log_every_steps: 10
-scoring:
-  methods: [taylor, hrank, group_fisher]
-  sample_sizes: [10, 20]
-  main_sample_count: 20
-experiment1:
   train_if_missing: true
   force_retrain: false
-  match_max_samples: 20
+
+scoring:
+  available_methods: [taylor, hrank, group_fisher]
+  methods: [taylor, hrank, group_fisher]
+  score_samples: 20
+  score_batch_size: 16
+
+visualization:
+  sample_indices: [7727, 21971, 35069, 28157]
+  model_pairs: [[1, 2]]
+  layers: [conv1, conv2, fc1, fc2]
   spatial_pool: 4
+  channels_per_row: 16
   top_fraction: 0.2

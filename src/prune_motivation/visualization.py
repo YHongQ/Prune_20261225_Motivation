@@ -10,8 +10,9 @@ from .model import PROBE_MODULES
 
 
 @torch.no_grad()
-def capture_probe_feature(model, image: torch.Tensor, layer_name: str,
-                          device: torch.device) -> torch.Tensor:
+def capture_probe_feature_batch(model, images: torch.Tensor, layer_name: str,
+                                device: torch.device) -> torch.Tensor:
+    """提取一批样本在指定探测层的激活，形状为 [N, C, H, W] 或 [N, C]。"""
     modules = dict(model.named_modules())
     captured = {}
     module = modules[PROBE_MODULES[layer_name]]
@@ -22,12 +23,18 @@ def capture_probe_feature(model, image: torch.Tensor, layer_name: str,
     handle = module.register_forward_hook(hook)
     try:
         model.eval()
-        model(image.unsqueeze(0).to(device))
+        model(images.to(device))
     finally:
         handle.remove()
     if "activation" not in captured:
         raise RuntimeError(f"Could not capture feature map for {layer_name}.")
-    return captured["activation"][0]
+    return captured["activation"]
+
+
+@torch.no_grad()
+def capture_probe_feature(model, image: torch.Tensor, layer_name: str,
+                          device: torch.device) -> torch.Tensor:
+    return capture_probe_feature_batch(model, image.unsqueeze(0), layer_name, device)[0]
 
 
 def save_merge_feature_figure(before: torch.Tensor, after: torch.Tensor,

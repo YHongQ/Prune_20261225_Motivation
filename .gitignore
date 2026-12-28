@@ -5,6 +5,7 @@ __pycache__/
 venv/
 data/
 outputs/
+outputs_quick/
 *.pt
 *.pth
 *.npz

@@ -5,7 +5,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Dict
+from typing import Callable, Dict, Optional
 
 import numpy as np
 import torch
@@ -337,11 +337,13 @@ def latest_checkpoint_path(output_dir: str, seed: int) -> str:
 def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
                   training_config: dict, device: torch.device,
                   train_if_missing: bool = True,
-                  force_retrain: bool = False) -> AlexCifarNet:
+                  force_retrain: bool = False,
+                  model_factory: Optional[Callable[[], AlexCifarNet]] = None) -> AlexCifarNet:
     """加载已完成模型；若只有 latest 检查点，则自动从中断处恢复。"""
     if device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("load_or_train 强制要求 CUDA GPU，禁止使用 CPU。")
 
+    factory = model_factory or build_model
     final_path = checkpoint_path(output_dir, seed)
     latest_path = latest_checkpoint_path(output_dir, seed)
     checkpoint_dir = Path(final_path).parent
@@ -387,7 +389,7 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
                 f"已有模型的训练配置与当前配置不一致：{final_path}。"
                 "如果需要按新配置（例如 100 epochs）训练，请设置 force_retrain=true。"
             )
-        model = build_model(num_classes=10)
+        model = factory()
         state = checkpoint.get("model_state", checkpoint)
         model.load_state_dict(state)
         save_json(status_path, {
@@ -428,7 +430,7 @@ def load_or_train(seed: int, output_dir: str, train_loader: DataLoader,
         f"epochs={training_config.get('epochs', 50)}",
     )
     seed_everything(seed)
-    model = build_model(num_classes=10)
+    model = factory()
     result = train_model(
         model, train_loader, training_config, device, seed,
         resume_state=resume_state,
