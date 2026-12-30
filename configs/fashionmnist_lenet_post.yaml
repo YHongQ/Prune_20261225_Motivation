@@ -1,0 +1,8 @@
+# FashionMNIST + LeNet 后训练扩展：复用已有 train/ 模型，仅跑 OBC / EagleEye。
+inherit: fashionmnist_lenet.yaml
+
+pruning:
+  score_methods: [obc, eagleeye]
+  layer_ratio_search: false
+  recalibrate_bn: false         # LeNet 无 BatchNorm
+  obc_max_hessian_dim: 4096

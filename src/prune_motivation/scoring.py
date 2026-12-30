@@ -31,6 +31,7 @@ def estimate_importance(model, calibration: Dict[str, torch.Tensor], method: str
         return estimate_hessian_saliency(
             model, calibration, topology, device,
             batch_size=int(calibration.get("batch_size", 64)),
+            max_hessian_dim=int(calibration.get("obc_max_hessian_dim", 4096)),
         )
     x, y = calibration["X"], calibration["Y"]
     if max_samples is not None:

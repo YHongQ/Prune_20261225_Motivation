@@ -84,6 +84,8 @@ SVHNCNN 为 3 组 `Conv2d(bias=False) -> BatchNorm2d -> ReLU` 加 GAP 与分类�
   通道块求 OBS 删除误差 `w_block·inv((H⁻¹)_block)·w_blockᵀ`，映射并汇总为各生产层输出
   通道得分。**不执行 Hessian 逆的权重补偿**（避免与得分加权合并重复补偿），也不做
   非结构化/2:4 稀疏；`H⁻¹` 的内存约为 `4·(C_in·kH·kW)²` 字节（如 4608 列约 85MB）。
+  当消费层输入维度超过 `pruning.obc_max_hessian_dim`（默认 4096，如 VGG 分类头 25088）时，
+  自动退化为对角 Hessian 近似 `w²/diag(H)`，避免 O(D²) 显存与 O(D³) 求逆开销。
 - **`eagleeye`**：层内滤波器得分与 EagleEye 的 `L1RankedStructureParameterPruner`
   同口径（复用 `scoring._estimate_weight_norm(..., "l1", ...)`）；可选
   `pruning.layer_ratio_search: true` 启用逐层剪枝率随机搜索（在合并状态上按校准子集
@@ -94,8 +96,13 @@ SVHNCNN 为 3 组 `Conv2d(bias=False) -> BatchNorm2d -> ReLU` 加 GAP 与分类�
 - ToMe 计算的不是逐通道 importance 分数（仅 token 相似度与 `size` 计数），与得分加权
   合并设想不兼容，故未适配。
 
-以上选项默认关闭，不改变原有五种评分方法的任何结果。示例配置见
-`configs/svhn_cnn_post.yaml`（复用 `svhn_cnn` 的阶段一模型，仅重跑阶段二/三）。
+以上选项默认关闭，不改变原有五种评分方法的任何结果。已为 5 个有训练模型的任务
+分别提供 `configs/*_post.yaml`（`cifar10_alexcifarnet` / `cifar100_vgg11` /
+`cifar100_resnet50` / `fashionmnist_lenet` / `svhn_cnn`），均继承原任务配置，
+复用 `results/<dataset>/<model>/train/` 中的 5 个种子模型，不重跑阶段一；
+`run.txt` 末段给出每种任务的阶段二/三命令，产物自动写入平行目录
+`prune_obc` / `prune_eagleeye` 与 `barrier_obc` / `barrier_eagleeye`
+（含 `summary.csv/.txt/.xlsx`、`pairs.csv`、`alpha_details.csv`、`mask_overlap.csv`）。
 
 ## 五个任务的启动命令（与 `run.txt` 一致）
 

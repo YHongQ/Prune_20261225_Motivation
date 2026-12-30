@@ -20,8 +20,9 @@ from .registry import ModelTopology
 
 
 def _accumulate_hessian(H: Optional[torch.Tensor], nsamples: int,
-                        x: torch.Tensor, module: nn.Module) -> Tuple[torch.Tensor, int]:
-    """按 OBC `TrueOBS.add_batch` 口径累加输入激活二阶矩 H = 2/N Σxxᵀ。"""
+                        x: torch.Tensor, module: nn.Module,
+                        diag_only: bool = False) -> Tuple[torch.Tensor, int]:
+    """按 OBC `TrueOBS.add_batch` 口径累加输入激活二阶矩 H = 2/N Σxxᵀ（或仅其对角）。"""
     x = x.detach()
     if isinstance(module, nn.Conv2d):
         unfold = nn.Unfold(module.kernel_size, dilation=module.dilation,
@@ -37,10 +38,12 @@ def _accumulate_hessian(H: Optional[torch.Tensor], nsamples: int,
     tmp = int(columns.shape[1])
     if H is None:
         size = int(columns.shape[0])
-        H = torch.zeros((size, size), dtype=torch.double, device=columns.device)
+        shape = (size,) if diag_only else (size, size)
+        H = torch.zeros(shape, dtype=torch.double, device=columns.device)
     H *= nsamples / (nsamples + tmp)
     nsamples += tmp
-    H += 2.0 / nsamples * (columns @ columns.t()).double()
+    contribution = columns.square().sum(dim=1) if diag_only else (columns @ columns.t())
+    H += 2.0 / nsamples * contribution.double()
     return H, nsamples
 
 
@@ -72,12 +75,15 @@ def estimate_hessian_saliency(model: nn.Module,
                               topology: ModelTopology,
                               device: torch.device,
                               batch_size: int = 64,
-                              rel_damp: float = 1e-3) -> Dict[str, np.ndarray]:
+                              rel_damp: float = 1e-3,
+                              max_hessian_dim: int = 4096) -> Dict[str, np.ndarray]:
     """OBC 二阶通道显著性：按输入通道块计算 OBS 删除误差并汇总到生产层输出通道。
 
     仅使用校准集输入激活（eval 模式、无标签、无反向传播），逐消费层维护
     H = 2/N Σxxᵀ 的 double 运行平均，再对输入通道连续块求
     `w_block @ inv((H⁻¹)_block) @ w_blockᵀ`（所有输出行求和）。
+    当消费层输入维度超过 `max_hessian_dim`（如 VGG 分类头 25088）时，自动退化为
+    对角 Hessian 近似 `w²/diag(H)`，避免 O(D²) 显存与 O(D³) 求逆开销。
     """
     model.eval()
     modules = dict(model.named_modules())
@@ -86,9 +92,16 @@ def estimate_hessian_saliency(model: nn.Module,
         ckey[:-len(".weight")] for spec in topology.layers
         for ckey, _ in spec.consumer_entries
     })
+    diag_only: Dict[str, bool] = {}
     for path in consumer_paths:
         if path not in modules or not isinstance(modules[path], (nn.Conv2d, nn.Linear)):
             raise KeyError(f"OBC 拓扑期望消费模块 {path!r} 为 Conv2d 或 Linear")
+        module = modules[path]
+        if isinstance(module, nn.Conv2d):
+            dim = int(module.in_channels * module.kernel_size[0] * module.kernel_size[1])
+        else:
+            dim = int(module.in_features)
+        diag_only[path] = dim > int(max_hessian_dim)
 
     captures: Dict[str, List[torch.Tensor]] = {path: [] for path in consumer_paths}
     handles = []
@@ -104,18 +117,21 @@ def estimate_hessian_saliency(model: nn.Module,
         for handle in handles:
             handle.remove()
 
-    hessians: Dict[str, torch.Tensor] = {}
     hinvs: Dict[str, torch.Tensor] = {}
     for path in consumer_paths:
         H, nsamples = None, 0
         for tensor in captures[path]:
-            H, nsamples = _accumulate_hessian(H, nsamples, tensor, modules[path])
+            H, nsamples = _accumulate_hessian(H, nsamples, tensor, modules[path],
+                                              diag_only=diag_only[path])
             del tensor
         if H is None:
             raise ValueError(f"消费模块 {path!r} 未捕获到校准激活")
         ckey = f"{path}.weight"
-        hinvs[ckey] = _invert_hessian(H, rel_damp)
-        hessians[ckey] = H
+        if diag_only[path]:
+            floor = max(float(H.mean().item()) * 1e-6, 1e-12)
+            hinvs[ckey] = 1.0 / H.clamp_min(floor)
+        else:
+            hinvs[ckey] = _invert_hessian(H, rel_damp)
         del captures[path], H
 
     scores: Dict[str, np.ndarray] = {}
@@ -133,13 +149,16 @@ def estimate_hessian_saliency(model: nn.Module,
             for idx in range(int(spec.channels)):
                 s, e = idx * block, (idx + 1) * block
                 w1 = w[:, s:e]
-                hinv_block = hinv[s:e, s:e]
-                try:
-                    inv_block = torch.linalg.inv(hinv_block)
-                except RuntimeError:
-                    inv_block = torch.linalg.pinv(hinv_block)
-                lambd = w1 @ inv_block
-                costs[idx] += float((lambd * w1).sum().item())
+                if hinv.ndim == 1:
+                    costs[idx] += float((w1.square() * hinv[s:e].unsqueeze(0)).sum().item())
+                else:
+                    hinv_block = hinv[s:e, s:e]
+                    try:
+                        inv_block = torch.linalg.inv(hinv_block)
+                    except RuntimeError:
+                        inv_block = torch.linalg.pinv(hinv_block)
+                    lambd = w1 @ inv_block
+                    costs[idx] += float((lambd * w1).sum().item())
         scores[spec.name] = np.nan_to_num(np.maximum(costs, 0.0), nan=0.0,
                                          posinf=0.0, neginf=0.0)
     return scores

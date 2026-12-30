@@ -1,0 +1,9 @@
+# CIFAR-100 + ResNet50 后训练扩展：复用已有 train/ 模型，仅跑 OBC / EagleEye。
+inherit: cifar100_resnet50.yaml
+
+pruning:
+  score_methods: [obc, eagleeye]
+  layer_ratio_search: false
+  recalibrate_bn: true          # ResNet50 含 BatchNorm，剪枝后重估 running stats
+  adabn_samples: 256
+  obc_max_hessian_dim: 4096

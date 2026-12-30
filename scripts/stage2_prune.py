@@ -86,6 +86,7 @@ def main():
     calibration = calibration_data(bundle, calib_samples)
     calibration["X"] = calibration["X"][:calib_samples]
     calibration["Y"] = calibration["Y"][:calib_samples]
+    calibration["obc_max_hessian_dim"] = int(config["pruning"].get("obc_max_hessian_dim", 4096))
     topology = build_topology(build_model(config), str(config["model"]["name"]))
     adabn_x = (adabn_tensor_from_bundle(bundle, adabn_samples)
                if (recalibrate_bn or layer_ratio_search) else None)

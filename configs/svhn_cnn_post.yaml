@@ -9,5 +9,6 @@ pruning:
   layer_ratio_search: false      # true：启用 EagleEye 式逐层非均匀剪枝率随机搜索
   recalibrate_bn: true           # 剪枝/合并后仅前向重估 BN running stats（形状不变）
   adabn_samples: 256
+  obc_max_hessian_dim: 4096
   eagleeye_candidates: 8
   eagleeye_max_rate: 0.7

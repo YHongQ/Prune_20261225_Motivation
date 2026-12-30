@@ -23,11 +23,33 @@ $PY scripts/stage2_prune.py --config configs/svhn_alexnet.yaml &&
 $PY scripts/stage3_barrier.py --config configs/svhn_alexnet.yaml
 
 # SVHN + CNN（本地轻量 CNN，3 卷积层 + BatchNorm）
-$PY nohup python scripts/stage1_train.py --config configs/svhn_cnn.yaml > log.log & && 
-$PY scripts/stage2_prune.py --config configs/svhn_cnn.yaml && 
+$PY scripts/stage1_train.py --config configs/svhn_cnn.yaml &&
+$PY scripts/stage2_prune.py --config configs/svhn_cnn.yaml &&
 $PY scripts/stage3_barrier.py --config configs/svhn_cnn.yaml
 
-# 后训练方法扩展（post-pruning-methods 分支）：复用 svhn_cnn 的阶段一训练模型，
-# 仅以 OBC / EagleEye 得分重跑阶段二、三；如需逐层剪枝率搜索，把 layer_ratio_search 设为 true。
-# $PY scripts/stage2_prune.py --config configs/svhn_cnn_post.yaml &&
-# $PY scripts/stage3_barrier.py --config configs/svhn_cnn_post.yaml
+# ============================================================
+# 后训练两种剪枝算法（OBC / EagleEye）：复用各任务已训练好的 train/ 模型，
+# 不重跑阶段一；仅执行阶段二与阶段三，结果写入平行的
+# prune_obc / prune_eagleeye 与 barrier_obc / barrier_eagleeye 目录。
+# 如需逐层非均匀剪枝率搜索，把对应 *_post.yaml 的 layer_ratio_search 设为 true。
+# ============================================================
+
+# 1) CIFAR-10 + AlexCifarNet
+$PY scripts/stage2_prune.py --config configs/cifar10_alexcifarnet_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/cifar10_alexcifarnet_post.yaml
+
+# 2) CIFAR-100 + VGG11
+$PY scripts/stage2_prune.py --config configs/cifar100_vgg11_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/cifar100_vgg11_post.yaml
+
+# 3) CIFAR-100 + ResNet50
+$PY scripts/stage2_prune.py --config configs/cifar100_resnet50_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/cifar100_resnet50_post.yaml
+
+# 4) FashionMNIST + LeNet
+$PY scripts/stage2_prune.py --config configs/fashionmnist_lenet_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/fashionmnist_lenet_post.yaml
+
+# 5) SVHN + CNN
+$PY scripts/stage2_prune.py --config configs/svhn_cnn_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/svhn_cnn_post.yaml
