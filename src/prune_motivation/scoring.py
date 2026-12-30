@@ -17,13 +17,21 @@ def estimate_importance(model, calibration: Dict[str, torch.Tensor], method: str
     - taylor: mean_b sum_{w in filter_c} (w * dL_b/dw)^2（Taylor_pruning method 0）；
     - group_fisher: sum_b (sum_spatial a_c * dL_b/da_c)^2；
     - hrank: 卷积层 ReLU 特征图矩阵秩均值（仅 conv 层）；
-    - l1 / l2: 权重范数，无需校准样本。
+    - l1 / l2: 权重范数，无需校准样本；
+    - eagleeye: 层内 L1 滤波器范数（与 EagleEye L1RankedStructureParameterPruner 同口径）；
+    - obc: OBC 二阶 Hessian 逐通道 OBS 删除误差（无标签、无反向、无需微调）。
     """
     method = str(method).lower()
     if method not in VALID_METHODS:
         raise ValueError(f"未知评分方法 {method!r}；可选：{VALID_METHODS}")
-    if method in ("l1", "l2"):
-        return _estimate_weight_norm(model, method, topology)
+    if method in ("l1", "l2", "eagleeye"):
+        return _estimate_weight_norm(model, "l1" if method == "eagleeye" else method, topology)
+    if method == "obc":
+        from .post_methods import estimate_hessian_saliency
+        return estimate_hessian_saliency(
+            model, calibration, topology, device,
+            batch_size=int(calibration.get("batch_size", 64)),
+        )
     x, y = calibration["X"], calibration["Y"]
     if max_samples is not None:
         x, y = x[:max_samples], y[:max_samples]

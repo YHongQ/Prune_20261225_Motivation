@@ -17,6 +17,7 @@
   | `configs/fashionmnist_lenet.yaml` | FashionMNIST | LeNet | 串行 4 层（conv1/conv2/fc1/fc2） | 10 / 1×28×28 |
   | `configs/svhn_alexnet.yaml` | SVHN | AlexNet（AlexCifarNet 32×32 适配） | 串行 4 层（conv1/conv2/fc1/fc2） | 10 / 3×32×32 |
   | `configs/svhn_cnn.yaml` | SVHN | CNN（3 卷积 + BN + GAP，~95K 参数） | 串行 3 组（conv1/conv2/conv3，含 BN 仿射分组） | 10 / 3×32×32 |
+  | `configs/svhn_cnn_post.yaml` | SVHN | CNN（后训练扩展：OBC / EagleEye 得分） | 同 svhn_cnn，复用阶段一训练模型 | 10 / 3×32×32 |
   | `configs/cifar10_alexcifarnet.yaml` | CIFAR-10 | AlexCifarNet | 串行 4 层（conv1/conv2/fc1/fc2） | 10 / 3×32×32 |
   | `configs/cifar100_resnet50.yaml` | CIFAR-100 | ResNet50（可选，残差结构） | 残差 stage 5 组（stem/stage1–4） | 100 / 3×32×32 |
 
@@ -35,8 +36,8 @@
 - 关键字段：`training.seeds`（默认 5 个随机种子）、`training.epochs`、
   `pruning.score_methods`（一次启动同时执行多种评分方法，如
   `[taylor, hrank, group_fisher]`；单个方法可写 `pruning.score_method: taylor`，
-  可选值 `taylor` / `hrank` / `group_fisher` / `l1` / `l2`；阶段二、三可用
-  `--score-method taylor,hrank,group_fisher` 覆盖）、
+  可选值 `taylor` / `hrank` / `group_fisher` / `l1` / `l2` / `obc` / `eagleeye`；
+  阶段二、三可用 `--score-method taylor,hrank,group_fisher` 覆盖）、
   `pruning.prune_ratios`（必须包含 `0.0`）、`pruning.calib_samples`、
   `barrier.alpha_interior_steps`（默认 15）。
 - **多评分方法一次启动**：阶段二与阶段三会自动遍历配置中 `pruning.score_methods`
@@ -72,6 +73,29 @@ SVHNCNN 为 3 组 `Conv2d(bias=False) -> BatchNorm2d -> ReLU` 加 GAP 与分类�
 `weight/bias`（`affine_keys`），消费侧为下一 conv 或 `fc.weight`（每通道 1 块）；
 评分/探针钩子挂在各组 ReLU 输出。BN 仿射参数必须随通道一起置零，否则被剪通道
 的 BN `beta` 仍会产生非零激活，故通过 `build_svhncnn_topology()` 显式构建拓扑。
+
+### 后训练方法适配（OBC / EagleEye，`post-pruning-methods` 分支）
+
+`src/prune_motivation/post_methods.py` 复用三阶段「按激活相似度多对一合并 + 按得分加权聚合
++ 形状保持/并集插值」契约，仅移植与逐通道得分相关的核心：
+
+- **`obc`**：参考 `PruneSource-Post/OBC-main/OBC-main/trueobs.py`，在 eval 模式、无标签
+  无反向条件下用校准集输入激活累加 `H=2/N Σxxᵀ`（double），阻尼 + Cholesky 逆后按输入
+  通道块求 OBS 删除误差 `w_block·inv((H⁻¹)_block)·w_blockᵀ`，映射并汇总为各生产层输出
+  通道得分。**不执行 Hessian 逆的权重补偿**（避免与得分加权合并重复补偿），也不做
+  非结构化/2:4 稀疏；`H⁻¹` 的内存约为 `4·(C_in·kH·kW)²` 字节（如 4608 列约 85MB）。
+- **`eagleeye`**：层内滤波器得分与 EagleEye 的 `L1RankedStructureParameterPruner`
+  同口径（复用 `scoring._estimate_weight_norm(..., "l1", ...)`）；可选
+  `pruning.layer_ratio_search: true` 启用逐层剪枝率随机搜索（在合并状态上按校准子集
+  准确率筛选，`eagleeye_candidates` / `eagleeye_max_rate` 控制候选数与上限），
+  `pruning.recalibrate_bn: true` 启用 Adaptive-BN（仅前向重估 BN running stats，
+  `adabn_samples` 从训练划分取无增强子集，避免与 held-out 校准集重叠）。
+  **不使用 EagleEye 的物理 thinning**，否则会破坏跨种子形状一致的并集插值。
+- ToMe 计算的不是逐通道 importance 分数（仅 token 相似度与 `size` 计数），与得分加权
+  合并设想不兼容，故未适配。
+
+以上选项默认关闭，不改变原有五种评分方法的任何结果。示例配置见
+`configs/svhn_cnn_post.yaml`（复用 `svhn_cnn` 的阶段一模型，仅重跑阶段二/三）。
 
 ## 五个任务的启动命令（与 `run.txt` 一致）
 

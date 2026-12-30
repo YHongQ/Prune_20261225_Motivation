@@ -19,6 +19,9 @@ from prune_motivation.io import (
     load_train_state, ratio_tag, save_prune_state, save_scores, save_vectors,
     train_state_path,
 )
+from prune_motivation.post_methods import (
+    adabn_recalibrate, adabn_tensor_from_bundle, search_layer_ratios,
+)
 from prune_motivation.pruning import (
     build_masks, build_pruned_state, extract_probe_vectors, pairwise_overlap_rows,
 )
@@ -61,6 +64,11 @@ def main():
     ratios = sorted({round(float(r), 6) for r in config["pruning"]["prune_ratios"]})
     calib_samples = int(config["pruning"].get("calib_samples", 500))
     calib_batch = int(config["pruning"].get("calib_batch_size", 128))
+    layer_ratio_search = bool(config["pruning"].get("layer_ratio_search", False))
+    recalibrate_bn = bool(config["pruning"].get("recalibrate_bn", False))
+    eagleeye_candidates = int(config["pruning"].get("eagleeye_candidates", 8))
+    eagleeye_max_rate = float(config["pruning"].get("eagleeye_max_rate", 0.7))
+    adabn_samples = int(config["pruning"].get("adabn_samples", 256))
 
     missing = [str(train_state_path(str(train_dir), seed)) for seed in seeds
                if not train_state_path(str(train_dir), seed).is_file()]
@@ -79,6 +87,8 @@ def main():
     calibration["X"] = calibration["X"][:calib_samples]
     calibration["Y"] = calibration["Y"][:calib_samples]
     topology = build_topology(build_model(config), str(config["model"]["name"]))
+    adabn_x = (adabn_tensor_from_bundle(bundle, adabn_samples)
+               if (recalibrate_bn or layer_ratio_search) else None)
 
     for method_index, method in enumerate(methods, start=1):
         prune_dir = ensure_dir(run_dirs(config, method)["prune"])
@@ -108,10 +118,17 @@ def main():
                                              topology, max_samples=calib_samples)
                 vectors = extract_probe_vectors(model, calibration["X"], topology,
                                                 device, batch_size=calib_batch)
-                masks = build_masks(scores, ratios, topology)
+                if layer_ratio_search:
+                    masks = search_layer_ratios(
+                        model, calibration, scores, vectors, topology, device,
+                        ratios, seed=int(seed), candidates=eagleeye_candidates,
+                        max_rate=eagleeye_max_rate, merge=True, batch_size=calib_batch,
+                    )
+                else:
+                    masks = build_masks(scores, ratios, topology)
                 all_masks[int(seed)] = masks
 
-                save_scores(str(prune_dir), seed, {
+                score_payload = {
                     "seed": int(seed),
                     "score_method": method,
                     "ratios": ratios,
@@ -121,13 +138,23 @@ def main():
                     "masks": {ratio_tag(r): {name: masks[r][name]
                                              for name in topology.layer_names}
                               for r in ratios},
-                    "scores_summary": {
-                        name: {"mean": float(np.mean(scores[name])),
-                               "min": float(np.min(scores[name])),
-                               "max": float(np.max(scores[name]))}
-                        for name in topology.layer_names
-                    },
-                })
+                }
+                if layer_ratio_search:
+                    score_payload["layer_ratios"] = {
+                        ratio_tag(r): {
+                            name: float(1.0 - np.count_nonzero(masks[r][name]) /
+                                        max(int(topology.layer(name).channels), 1))
+                            for name in topology.layer_names
+                        }
+                        for r in ratios
+                    }
+                score_payload["scores_summary"] = {
+                    name: {"mean": float(np.mean(scores[name])),
+                           "min": float(np.min(scores[name])),
+                           "max": float(np.max(scores[name]))}
+                    for name in topology.layer_names
+                }
+                save_scores(str(prune_dir), seed, score_payload)
                 save_vectors(str(prune_dir), seed, vectors)
 
                 for ratio in ratios:
@@ -140,12 +167,19 @@ def main():
                     discard_state, _ = build_pruned_state(
                         raw_state, scores, keep, topology, merge=False
                     )
-                    save_prune_state(str(prune_dir), seed, ratio, "discard",
-                                     discard_state, keep,
-                                     extra={"score_method": method})
                     merge_state, _ = build_pruned_state(
                         raw_state, scores, keep, topology, vectors=vectors, merge=True
                     )
+                    if recalibrate_bn:
+                        discard_state = adabn_recalibrate(
+                            model, discard_state, adabn_x, device, batch_size=calib_batch
+                        )
+                        merge_state = adabn_recalibrate(
+                            model, merge_state, adabn_x, device, batch_size=calib_batch
+                        )
+                    save_prune_state(str(prune_dir), seed, ratio, "discard",
+                                     discard_state, keep,
+                                     extra={"score_method": method})
                     save_prune_state(str(prune_dir), seed, ratio, "merge",
                                      merge_state, keep,
                                      extra={"score_method": method})
@@ -168,6 +202,8 @@ def main():
                 "device_info": info, "score_method": method,
                 "score_methods": methods, "seeds": seeds,
                 "ratios": ratios, "calib_samples": calib_samples,
+                "layer_ratio_search": layer_ratio_search,
+                "recalibrate_bn": recalibrate_bn,
                 "topology": topology.summary(), "num_states": len(overlap_rows),
             })
             monitor.complete(method_index=method_index, method_total=len(methods),

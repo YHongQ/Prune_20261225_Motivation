@@ -1,0 +1,13 @@
+# SVHN + CNN 的后训练剪枝扩展配置；继承 svhn_cnn.yaml。
+# obc：OBC 二阶 Hessian 逐通道 OBS 删除误差（无标签、无反向、无需微调）；
+# eagleeye：EagleEye 层内 L1 滤波器得分（与 L1RankedStructureParameterPruner 同口径）。
+# 两种得分均直接交给阶段二的“按激活相似度 + 得分加权合并”与阶段三并集插值。
+inherit: svhn_cnn.yaml
+
+pruning:
+  score_methods: [obc, eagleeye]
+  layer_ratio_search: false      # true：启用 EagleEye 式逐层非均匀剪枝率随机搜索
+  recalibrate_bn: true           # 剪枝/合并后仅前向重估 BN running stats（形状不变）
+  adabn_samples: 256
+  eagleeye_candidates: 8
+  eagleeye_max_rate: 0.7

@@ -5,7 +5,7 @@ from typing import Any, Dict, List
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-VALID_SCORE_METHODS = ("taylor", "hrank", "group_fisher", "l1", "l2")
+VALID_SCORE_METHODS = ("taylor", "hrank", "group_fisher", "l1", "l2", "obc", "eagleeye")
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
