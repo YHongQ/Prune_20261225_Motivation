@@ -1,0 +1,21 @@
+# SVHN + CNN（本地轻量 3 卷积层 + BatchNorm，参考 Code11/2026-12_prune/models.py）任务配置；继承 base.yaml。
+inherit: base.yaml
+
+dataset:
+  name: svhn
+  train_samples: 72000
+  score_samples: 500
+  match_samples: 500
+
+model:
+  name: svhncnn
+  num_classes: 10
+
+pruning:
+  score_methods: [taylor, hrank, group_fisher]
+
+training:
+  epochs: 100
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005

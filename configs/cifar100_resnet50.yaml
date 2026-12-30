@@ -1,0 +1,21 @@
+# CIFAR-100 + ResNet50（CIFAR stem）任务配置；继承 base.yaml。
+inherit: base.yaml
+
+dataset:
+  name: cifar100
+  train_samples: 49000
+  score_samples: 500
+  match_samples: 500
+
+model:
+  name: resnet50
+  num_classes: 100
+
+pruning:
+  score_methods: [taylor, hrank, group_fisher]
+
+training:
+  epochs: 100
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005

@@ -1,0 +1,27 @@
+# Tiny ImageNet-200 + VGG16 任务配置；train split 训练、val split 作测试集。
+inherit: base.yaml
+
+dataset:
+  name: tinyimagenet
+  train_samples: 99000
+  score_samples: 500
+  match_samples: 500
+  preload: false          # 110k 张 JPEG 全量预载耗时/占内存过高，阶段三多进程尤甚
+  test_batch_size: 256
+
+model:
+  name: vgg16
+  num_classes: 200
+
+pruning:
+  score_methods: [taylor, hrank, group_fisher]
+
+training:
+  epochs: 100
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005
+
+barrier:
+  batch_size: 256
+  workers: 4

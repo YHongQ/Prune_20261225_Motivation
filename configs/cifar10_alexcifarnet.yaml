@@ -1,0 +1,9 @@
+# CIFAR-10 + AlexCifarNet 任务配置；继承 base.yaml 并可逐字段覆盖。
+inherit: base.yaml
+
+dataset:
+  name: cifar10
+
+model:
+  name: alexcifarnet
+  num_classes: 10

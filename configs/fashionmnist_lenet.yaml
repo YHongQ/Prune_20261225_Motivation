@@ -1,0 +1,23 @@
+# FashionMNIST + LeNet 任务配置；继承 base.yaml。
+inherit: base.yaml
+
+dataset:
+  name: fashionmnist
+  train_samples: 59000
+  score_samples: 500
+  match_samples: 500
+
+model:
+  name: lenet
+  num_classes: 10
+  in_channels: 1
+  image_dim: 28
+
+pruning:
+  score_methods: [taylor, hrank, group_fisher]
+
+training:
+  epochs: 50
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005

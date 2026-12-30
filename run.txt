@@ -1,0 +1,28 @@
+# 在 1225_Assumption/Prune_20261225_Motivation 目录下执行；
+# 每条命令串行完成 阶段一训练 -> 阶段二三种剪枝评分/掩码 -> 阶段三三种准确率屏障。
+PY=/mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/miniconda3/envs/Py310/bin/python
+
+# CIFAR-100 + VGG11（无残差连接）
+$PY scripts/stage1_train.py --config configs/cifar100_vgg11.yaml && 
+$PY scripts/stage2_prune.py --config configs/cifar100_vgg11.yaml && 
+$PY scripts/stage3_barrier.py --config configs/cifar100_vgg11.yaml
+
+# Tiny ImageNet-200 + VGG16
+$PY scripts/stage1_train.py --config configs/tinyimagenet_vgg16.yaml && 
+$PY scripts/stage2_prune.py --config configs/tinyimagenet_vgg16.yaml && 
+$PY scripts/stage3_barrier.py --config configs/tinyimagenet_vgg16.yaml
+
+# FashionMNIST + LeNet
+$PY scripts/stage1_train.py --config configs/fashionmnist_lenet.yaml && 
+$PY scripts/stage2_prune.py --config configs/fashionmnist_lenet.yaml && 
+$PY scripts/stage3_barrier.py --config configs/fashionmnist_lenet.yaml
+
+# SVHN + AlexNet
+$PY scripts/stage1_train.py --config configs/svhn_alexnet.yaml && 
+$PY scripts/stage2_prune.py --config configs/svhn_alexnet.yaml && 
+$PY scripts/stage3_barrier.py --config configs/svhn_alexnet.yaml
+
+# SVHN + CNN（本地轻量 CNN，3 卷积层 + BatchNorm）
+$PY nohup python scripts/stage1_train.py --config configs/svhn_cnn.yaml > log.log & && 
+$PY scripts/stage2_prune.py --config configs/svhn_cnn.yaml && 
+$PY scripts/stage3_barrier.py --config configs/svhn_cnn.yaml

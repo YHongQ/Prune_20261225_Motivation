@@ -1,0 +1,21 @@
+# SVHN + AlexNet（32×32 适配 AlexCifarNet）任务配置；继承 base.yaml。
+inherit: base.yaml
+
+dataset:
+  name: svhn
+  train_samples: 72000
+  score_samples: 500
+  match_samples: 500
+
+model:
+  name: alexnet
+  num_classes: 10
+
+pruning:
+  score_methods: [taylor, hrank, group_fisher]
+
+training:
+  epochs: 60
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005

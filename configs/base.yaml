@@ -1,0 +1,50 @@
+# 三阶段实验公共配置：训练 -> 剪枝评分/掩码 -> 准确率屏障
+# 所有阶段产物统一写入 results_root/<dataset>/<model>/{train,prune,barrier}/
+project_root: .
+results_root: ./results
+device: cuda:1
+
+dataset:
+  name: cifar10
+  root: /mnt/76652fe4-e481-41e2-a4c7-e4afb401c0d0/yanhongqiang/Code11/data
+  download: false
+  split_seed: 20261225
+  train_samples: 45000
+  score_samples: 500           # 评分/相似度校准集（held-out，无增强）
+  match_samples: 500
+  batch_size: 128
+  num_workers: 4
+  pin_memory: true
+  test_batch_size: 512
+
+model:
+  name: alexcifarnet
+  num_classes: 10
+
+training:
+  seeds: [11, 22, 33, 44, 55]  # 每个数据集×模型独立训练 5 个随机种子，可配置
+  epochs: 100
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0005
+  nesterov: false
+  resume_from_checkpoint: true
+  checkpoint_every_epochs: 1
+  log_every_steps: 50
+  train_if_missing: true
+  force_retrain: false
+
+pruning:
+  score_method: taylor         # taylor / l1 / l2 / hrank / group_fisher
+  calib_samples: 500
+  calib_batch_size: 128
+  prune_ratios: [0.0, 0.10, 0.20, 0.30, 0.40, 0.50]
+
+barrier:
+  alpha_interior_steps: 15     # 15 个严格内部点 + 端点 0/1 = 17 个点
+  alpha_min: 0.0
+  alpha_max: 1.0
+  batch_size: 512
+  workers: 8
+  threads_per_worker: 12
+  max_test_samples: 0          # 0 = 全部测试集
