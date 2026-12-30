@@ -18,6 +18,7 @@
   | `configs/svhn_alexnet.yaml` | SVHN | AlexNet（AlexCifarNet 32×32 适配） | 串行 4 层（conv1/conv2/fc1/fc2） | 10 / 3×32×32 |
   | `configs/svhn_cnn.yaml` | SVHN | CNN（3 卷积 + BN + GAP，~95K 参数） | 串行 3 组（conv1/conv2/conv3，含 BN 仿射分组） | 10 / 3×32×32 |
   | `configs/svhn_cnn_post.yaml` | SVHN | CNN（后训练扩展：OBC / EagleEye 得分） | 同 svhn_cnn，复用阶段一训练模型 | 10 / 3×32×32 |
+  | `configs/tinyimagenet_vgg16_post.yaml` | Tiny ImageNet-200 | VGG16（后训练扩展：OBC / EagleEye 得分） | 同 tinyimagenet_vgg16，复用阶段一训练模型 | 200 / 3×64×64 |
   | `configs/cifar10_alexcifarnet.yaml` | CIFAR-10 | AlexCifarNet | 串行 4 层（conv1/conv2/fc1/fc2） | 10 / 3×32×32 |
   | `configs/cifar100_resnet50.yaml` | CIFAR-100 | ResNet50（可选，残差结构） | 残差 stage 5 组（stem/stage1–4） | 100 / 3×32×32 |
 
@@ -96,10 +97,11 @@ SVHNCNN 为 3 组 `Conv2d(bias=False) -> BatchNorm2d -> ReLU` 加 GAP 与分类�
 - ToMe 计算的不是逐通道 importance 分数（仅 token 相似度与 `size` 计数），与得分加权
   合并设想不兼容，故未适配。
 
-以上选项默认关闭，不改变原有五种评分方法的任何结果。已为 5 个有训练模型的任务
-分别提供 `configs/*_post.yaml`（`cifar10_alexcifarnet` / `cifar100_vgg11` /
-`cifar100_resnet50` / `fashionmnist_lenet` / `svhn_cnn`），均继承原任务配置，
-复用 `results/<dataset>/<model>/train/` 中的 5 个种子模型，不重跑阶段一；
+以上选项默认关闭，不改变原有五种评分方法的任何结果。已为 6 个任务分别提供
+`configs/*_post.yaml`（`cifar10_alexcifarnet` / `cifar100_vgg11` /
+`cifar100_resnet50` / `fashionmnist_lenet` / `svhn_cnn` / `tinyimagenet_vgg16`），
+均继承原任务配置，复用 `results/<dataset>/<model>/train/` 中的 5 个种子模型
+（Tiny ImageNet 若尚未训练则先补跑阶段一，`train_if_missing: true` 会自动跳过已有种子）；
 `run.txt` 末段给出每种任务的阶段二/三命令，产物自动写入平行目录
 `prune_obc` / `prune_eagleeye` 与 `barrier_obc` / `barrier_eagleeye`
 （含 `summary.csv/.txt/.xlsx`、`pairs.csv`、`alpha_details.csv`、`mask_overlap.csv`）。

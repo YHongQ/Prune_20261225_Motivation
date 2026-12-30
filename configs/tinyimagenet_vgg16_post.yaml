@@ -1,0 +1,8 @@
+# Tiny ImageNet-200 + VGG16 后训练扩展：复用 train/ 模型，仅跑 OBC / EagleEye。
+inherit: tinyimagenet_vgg16.yaml
+
+pruning:
+  score_methods: [obc, eagleeye]
+  layer_ratio_search: false
+  recalibrate_bn: false         # VGG16 无 BatchNorm
+  obc_max_hessian_dim: 4096     # classifier.0 输入 25088 维时改用对角 Hessian 近似

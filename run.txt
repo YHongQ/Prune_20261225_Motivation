@@ -8,7 +8,7 @@ $PY scripts/stage2_prune.py --config configs/cifar100_vgg11.yaml &&
 $PY scripts/stage3_barrier.py --config configs/cifar100_vgg11.yaml
 
 # Tiny ImageNet-200 + VGG16
-$PY scripts/stage1_train.py --config configs/tinyimagenet_vgg16.yaml && 
+$PY scripts/stage1_train.py --config configs/tinyimagenet_vgg16.yaml &&
 $PY scripts/stage2_prune.py --config configs/tinyimagenet_vgg16.yaml && 
 $PY scripts/stage3_barrier.py --config configs/tinyimagenet_vgg16.yaml
 
@@ -53,3 +53,8 @@ $PY scripts/stage3_barrier.py --config configs/fashionmnist_lenet_post.yaml
 # 5) SVHN + CNN
 $PY scripts/stage2_prune.py --config configs/svhn_cnn_post.yaml &&
 $PY scripts/stage3_barrier.py --config configs/svhn_cnn_post.yaml
+
+# 6) Tiny ImageNet-200 + VGG16（尚无训练模型时先补跑阶段一，已有则自动跳过）
+$PY scripts/stage1_train.py --config configs/tinyimagenet_vgg16_post.yaml &&
+$PY scripts/stage2_prune.py --config configs/tinyimagenet_vgg16_post.yaml &&
+$PY scripts/stage3_barrier.py --config configs/tinyimagenet_vgg16_post.yaml

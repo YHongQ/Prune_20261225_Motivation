@@ -205,6 +205,7 @@ def test_summary_and_excel(tmp_path):
     "configs/svhn_alexnet.yaml",
     "configs/svhn_cnn.yaml",
     "configs/svhn_cnn_post.yaml",
+    "configs/tinyimagenet_vgg16_post.yaml",
 ])
 def test_registered_tasks_forward_and_topology(config_path):
     config = load_config(config_path)
